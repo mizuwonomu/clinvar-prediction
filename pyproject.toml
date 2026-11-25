@@ -1,0 +1,16 @@
+[project]
+name = "clinvar-prediction"
+version = "0.1.0"
+description = "ClinVar Conflicting: Logistic Regression, Random Forest and Gradient Boosting (ML seminar)"
+requires-python = "==3.13.*"
+dependencies = [
+    "joblib==1.5.1",
+    "matplotlib==3.10.3",
+    "numpy==2.2.6",
+    "pandas==2.2.3",
+    "python-docx==1.2.0",
+    "pyyaml==6.0.3",
+    "scikit-learn==1.6.1",
+    "scipy==1.15.3",
+    "threadpoolctl==3.6.0",
+]
