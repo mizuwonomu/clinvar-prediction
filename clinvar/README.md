@@ -44,7 +44,11 @@ Từ 0,001 đến 0,009, có ba cấu hình Logistic Regression và hai cấu h�
 
 Kiểm định t ghép cặp hai phía so sánh ΔAP với 0 trên năm fold theo biến thể, có điều chỉnh sai số chuẩn do các tập huấn luyện chồng lấp. Khoảng tin cậy trong bảng tính riêng cho từng so sánh. Giá trị p được điều chỉnh theo Holm trên 20 so sánh cấu hình–mô hình. Ở mức 5%, bằng chứng cải thiện rõ hơn với Logistic Regression. Với Random Forest, AP tăng ở cả năm fold nhưng p sau hiệu chỉnh là 0,05425. Đây là phân tích thăm dò trên cùng một lần chia train dùng để chọn đặc trưng. [Phương pháp hiệu chỉnh](https://scikit-learn.org/stable/auto_examples/model_selection/plot_grid_search_stats.html)
 
-Chạy `python feature_thresholds.py` trong thư mục `clinvar` để xem kết quả từng ngưỡng và từng phép so sánh. Số liệu đầu vào nằm trong [bảng kết quả từng fold](feature_retained/cv_folds.csv).
+Hai điều kiện còn lại kiểm soát hai rủi ro khác nhau. Yêu cầu 4/5 fold tăng giúp tránh chọn một cấu hình nhờ một fold đặc biệt thuận lợi. Giới hạn giảm AP 0,002 bảo vệ kết quả khi chuyển sang gene chưa gặp và ở nhóm missense. Ví dụ, thêm `CHROM` cho Logistic Regression làm AP toàn tập tăng 0,01015 khi chia theo biến thể, nhưng giảm 0,01070 khi chia theo gene. Ngược lại, nhóm đặc trưng tọa độ tăng ở 4/5 fold nhưng chỉ tăng trung bình 0,00077, dưới cả mức 0,001.
+
+Giữ mức tăng tối thiểu ở 0,002, nhóm thử lần lượt giới hạn suy giảm 0,001, 0,002, 0,005 và 0,010. Trong một phép thử riêng, nhóm giữ giới hạn suy giảm ở 0,002 và yêu cầu 3/5, 4/5 hoặc 5/5 fold tăng. Hai mô hình giữ cùng cấu hình ở cả sáu trường hợp phân biệt. Các phép thử này cho biết mức độ phụ thuộc của quyết định vào từng điều kiện khi các điều kiện khác được giữ cố định.
+
+Chạy `python feature_thresholds.py` trong thư mục `clinvar` để xem từng phép so sánh. Chạy `python retained_publication.py` để sinh bản báo cáo đầy đủ vào `feature_retained/BAO_CAO.md`. Số liệu đầu vào nằm trong [bảng kết quả từng fold](feature_retained/cv_folds.csv).
 
 ## Tái tạo và kiểm tra
 

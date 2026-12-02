@@ -24,6 +24,7 @@ HISTORY = OUTPUT / "vy_thao"
 NEW = ROOT / "feature_retained"
 MIN_GAIN = 0.002
 MAX_LOSS = 0.002
+MIN_FOLDS_UP = 4
 ALLOW_HISTORICAL = {"af_zero", "af_log", "af_log+af_zero", "cadd_present"}
 NEW_ARMS = ("protein_confidence", "positions", "consequence_rare", "impact_order", "chrom")
 RECORD = "scheme model config fold subgroup n positive ap precision recall f1".split()
@@ -167,22 +168,25 @@ def summarize(frame):
     ).reset_index()
 
 
-def qualified(frame, model, min_gain=MIN_GAIN):
+def qualified(frame, model, min_gain=MIN_GAIN, *, max_loss=MAX_LOSS, min_folds_up=MIN_FOLDS_UP):
     """Ưu tiên toàn tập, với giới hạn suy giảm trên gene và trên missense."""
     main = frame.query("model == @model and subgroup in ['all', 'missense']")
     outcome = {}
     for config, group in main.groupby("config"):
-        if len(group) != 4 or group.folds_valid.ne(5).any() or group.delta_ap.min() < -MAX_LOSS:
+        if len(group) != 4 or group.folds_valid.ne(5).any() or group.delta_ap.min() < -max_loss:
             continue
         variant = group.query("scheme == 'variant' and subgroup == 'all'").iloc[0]
-        if variant.delta_ap >= min_gain and variant.folds_up >= 4:
+        if variant.delta_ap >= min_gain and variant.folds_up >= min_folds_up:
             outcome[config] = variant.delta_ap
     return sorted(outcome, key=lambda name: (-outcome[name], name))
 
 
-def plan_combinations(singles, min_gain=MIN_GAIN):
+def plan_combinations(singles, min_gain=MIN_GAIN, *, max_loss=MAX_LOSS, min_folds_up=MIN_FOLDS_UP):
     """Thử ghép tín hiệu đã qua sàng lọc ở ít nhất một mô hình."""
-    winners = {model: qualified(singles, model, min_gain) for model in MODELS}
+    winners = {
+        model: qualified(singles, model, min_gain, max_loss=max_loss, min_folds_up=min_folds_up)
+        for model in MODELS
+    }
     best_af = {
         af for names in winners.values() if (af := next((name for name in names if name.startswith("af_")), None))
     }
