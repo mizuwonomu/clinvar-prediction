@@ -3,6 +3,8 @@ __pycache__/
 .pytest_cache/
 .venv/
 ~$*.docx
+/data_multihot/excluded_rows.csv
+/data_multihot/raw_column_profile.csv
 /feature_study/pipeline/model_*.joblib
 /feature_retained/BAO_CAO.md
 /feature_retained/hinh_*.png
