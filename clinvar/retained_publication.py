@@ -271,6 +271,42 @@ def oof_report(out, add, tbl, page, source):
             f"{decimal(delta.ap, 5, True)} và ΔF1 {decimal(delta.f1, 5, True)}.")
 
 
+def threshold_report(out, selected, add, tbl, source):
+    from feature_thresholds import analyze_thresholds
+    from study_retained import LOCKED, MAX_LOSS, MIN_GAIN
+
+    grid, tests = analyze_thresholds(out)
+    thresholds = sorted(grid.min_gain.unique())
+    add(f"Khảo sát {len(thresholds)} mức tăng AP tối thiểu từ {decimal(thresholds[0], 3)} đến "
+        f"{decimal(thresholds[-1], 3)} trên các fold train. Ở mỗi mức, quy tắc vẫn yêu cầu ít nhất "
+        f"4/5 fold tăng và giới hạn suy giảm {decimal(MAX_LOSS, 3)} tại từng nhóm đánh giá.")
+    selections = []
+    evidence = []
+    for model, label in LABEL.items():
+        candidates = grid.loc[grid.model.eq(model)].set_index("min_gain")
+        winner = selected[model]["configuration"]
+        require(candidates.loc[MIN_GAIN, "selected"] == winner, "Kết quả khảo sát khác cấu hình đã xuất.")
+        selections.append((label, TRIAL_NAMES.get(winner, winner),
+                           f"{int(candidates.selected.eq(winner).sum())}/{len(thresholds)}"))
+        if winner != LOCKED:
+            row = tests.set_index(["model", "config"]).loc[(model, winner)]
+            evidence.append((label, decimal(row.delta_ap, 5, True),
+                             f"{decimal(row.ci_low, 5, True)} đến {decimal(row.ci_high, 5, True)}",
+                             f"{row.p_holm:.3g}".replace(".", ",")))
+    tbl(("Mô hình", f"Cấu hình tại {decimal(MIN_GAIN, 3)}", "Số mức cùng chọn cấu hình này"), selections)
+    add(f"Mức {decimal(MIN_GAIN, 3)} là quy ước về mức tăng nhỏ nhất đáng giữ một nhóm đặc trưng. "
+        "Khảo sát cho biết độ nhạy của quyết định trong dải đã thử. Để xác định một ngưỡng tối ưu "
+        "cho ứng dụng, cần có thêm tiêu chí về chi phí hoặc lợi ích thực tế.")
+    tbl(("Mô hình", "ΔAP so với mốc 24", "Khoảng tin cậy 95% của ΔAP", "p sau hiệu chỉnh Holm"), evidence)
+    add("Từng phép so sánh ghép AP của cấu hình với AP của bộ mốc trên cùng năm fold biến thể, "
+        "tính trên toàn bộ mẫu validation. Kiểm định t hai phía dùng sai số chuẩn hiệu chỉnh "
+        "cho phần train chồng lấp và 4 bậc tự do. Giá trị p được hiệu chỉnh Holm trên "
+        f"{len(tests)} phép so sánh. Khoảng tin cậy áp dụng riêng cho từng phép so sánh. "
+        "Việc sàng lọc và đánh giá dùng chung năm fold nên các kết quả mang tính thăm dò. "
+        + source(out / "cv_folds.csv", "AP theo từng fold") + " · "
+        + source(ROOT / "feature_thresholds.py", "Mã tái lập khảo sát"))
+
+
 def write_report(out, summary, selected):
     from study_retained import LOCKED, MAX_LOSS, MIN_GAIN, qualified
 
@@ -485,6 +521,8 @@ def write_report(out, summary, selected):
     ])
     add("AP mốc → cuối, trung bình không trọng số của 5 fold trong từng nhóm. Mỗi dòng thuộc đúng một fold trong mỗi cách chia. "
         + source(out / "fold_assignments.csv", "Phân bổ fold") + " · " + source(out / "cv_summary.csv", "AP theo nhóm"))
+    page("Độ nhạy của lựa chọn đặc trưng với mức tăng AP tối thiểu")
+    threshold_report(out, selected, add, tbl, source)
     page("CHROM và tần suất gene SYMBOL")
     add("Quy tắc để chọn feature yêu cầu đủ 5 fold trong cả bốn tổ hợp biến thể/gene × toàn tập/missense, "
         "ΔAP toàn tập theo biến thể ≥ +0,002, ít nhất 4/5 fold tăng và mọi ΔAP trung bình ≥ −0,002. "

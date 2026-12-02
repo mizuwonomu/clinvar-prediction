@@ -31,6 +31,21 @@ matrix = joblib.load(root / model / "preprocessor.joblib").transform(X)
 
 Khi chọn siêu tham số, dùng [các fold đã chia trên train](feature_retained/fold_assignments.csv) và fit lại bộ tiền xử lý trên phần huấn luyện của từng fold. Với K-means, đọc `X_train.npz`, `X_dev.npz`, `X_test.npz` bằng `scipy.sparse.load_npz`. Tập dev là fold biến thể số 1 của tập train phân loại. Các tệp `source_rows_*.npy` trong gói giữ đúng thứ tự hàng để truy vết cụm sau khi huấn luyện.
 
+## Kiểm tra ngưỡng chọn đặc trưng cho báo cáo cuối kỳ
+
+Ở bước chọn bộ đặc trưng cuối, ngưỡng 0,002 yêu cầu AP trung bình tăng ít nhất 0,2 điểm phần trăm so với bộ mốc 24 cột. Nhóm dùng mức này để giới hạn việc thêm đặc trưng khi lợi ích nhỏ. Để kiểm tra quyết định đó, nhóm tính lại trên năm fold của tập train, thử mười ngưỡng từ 0,001 đến 0,010 với bước 0,001. Tại mỗi ngưỡng, cấu hình cần tăng AP ở ít nhất bốn fold khi chia theo biến thể. Giới hạn suy giảm AP trung bình vẫn là 0,002 cho từng tổ hợp cách chia (biến thể, gene) và nhóm đánh giá (toàn bộ, missense).
+
+| Mô hình | Cấu hình đứng đầu ở cả 10 ngưỡng | ΔAP so với bộ mốc | Fold tăng | Khoảng tin cậy 95% cho ΔAP | p sau hiệu chỉnh Holm |
+|---|---|---:|---:|---|---:|
+| Logistic Regression | `af_log+af_zero+consequence_rare` | +0,07869 | 5/5 | [0,06669; 0,09069] | 0,00102 |
+| Random Forest | `consequence_rare` | +0,01106 | 5/5 | [0,00613; 0,01600] | 0,05425 |
+
+Từ 0,001 đến 0,009, có ba cấu hình Logistic Regression và hai cấu hình Random Forest đạt tiêu chí. Ở 0,010, Random Forest còn một cấu hình đạt. Bộ đứng đầu của cả hai mô hình vẫn giữ nguyên. Vì vậy nhóm giữ 0,002 để nhất quán với quy trình ban đầu. Các kết quả cũng tương thích với những ngưỡng khác trong khoảng đã khảo sát.
+
+Kiểm định t ghép cặp hai phía so sánh ΔAP với 0 trên năm fold theo biến thể, có điều chỉnh sai số chuẩn do các tập huấn luyện chồng lấp. Khoảng tin cậy trong bảng tính riêng cho từng so sánh. Giá trị p được điều chỉnh theo Holm trên 20 so sánh cấu hình–mô hình. Ở mức 5%, bằng chứng cải thiện rõ hơn với Logistic Regression. Với Random Forest, AP tăng ở cả năm fold nhưng p sau hiệu chỉnh là 0,05425. Đây là phân tích thăm dò trên cùng một lần chia train dùng để chọn đặc trưng. [Phương pháp hiệu chỉnh](https://scikit-learn.org/stable/auto_examples/model_selection/plot_grid_search_stats.html)
+
+Chạy `python feature_thresholds.py` trong thư mục `clinvar` để xem kết quả từng ngưỡng và từng phép so sánh. Số liệu đầu vào nằm trong [bảng kết quả từng fold](feature_retained/cv_folds.csv).
+
 ## Tái tạo và kiểm tra
 
 Dùng Python 3.13.3. Từ thư mục `clinvar`, chạy các lệnh sau để cài môi trường, kiểm tra pipeline và tái tạo hai bộ dữ liệu mốc vào thư mục mới.

@@ -167,7 +167,7 @@ def summarize(frame):
     ).reset_index()
 
 
-def qualified(frame, model):
+def qualified(frame, model, min_gain=MIN_GAIN):
     """Ưu tiên toàn tập, với giới hạn suy giảm trên gene và trên missense."""
     main = frame.query("model == @model and subgroup in ['all', 'missense']")
     outcome = {}
@@ -175,14 +175,14 @@ def qualified(frame, model):
         if len(group) != 4 or group.folds_valid.ne(5).any() or group.delta_ap.min() < -MAX_LOSS:
             continue
         variant = group.query("scheme == 'variant' and subgroup == 'all'").iloc[0]
-        if variant.delta_ap >= MIN_GAIN and variant.folds_up >= 4:
+        if variant.delta_ap >= min_gain and variant.folds_up >= 4:
             outcome[config] = variant.delta_ap
     return sorted(outcome, key=lambda name: (-outcome[name], name))
 
 
-def plan_combinations(singles):
+def plan_combinations(singles, min_gain=MIN_GAIN):
     """Thử ghép tín hiệu đã qua sàng lọc ở ít nhất một mô hình."""
-    winners = {model: qualified(singles, model) for model in MODELS}
+    winners = {model: qualified(singles, model, min_gain) for model in MODELS}
     best_af = {
         af for names in winners.values() if (af := next((name for name in names if name.startswith("af_")), None))
     }
