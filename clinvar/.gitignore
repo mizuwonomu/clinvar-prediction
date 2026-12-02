@@ -4,3 +4,12 @@ __pycache__/
 .venv/
 ~$*.docx
 /feature_study/pipeline/model_*.joblib
+/feature_retained/BAO_CAO.md
+/feature_retained/hinh_*.png
+/feature_retained/endpoint_review/
+/feature_study/categorical_levels.csv
+/feature_study/coverage_by_consequence_and_class.csv
+/feature_study/cv_ablation.csv
+/feature_study/cv_summary.csv
+/feature_study/gene_fold_coverage.csv
+/feature_study/sparse_coverage_by_fold.csv
