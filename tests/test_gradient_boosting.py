@@ -37,6 +37,12 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reg_lambda"):
             gb.validate_config(cfg)
 
+    def test_rejects_unknown_round_rule(self):
+        cfg = gb.load_config(FIXTURE)
+        cfg["rounds"][1]["rule"] = "best_mean"
+        with self.assertRaisesRegex(ValueError, "round preprocessing.*rule"):
+            gb.validate_config(cfg)
+
     def test_config_id_is_stable(self):
         cfg = gb.load_config()
         self.assertEqual(
@@ -273,10 +279,35 @@ class EdgeRuleTests(unittest.TestCase):
                          ["complexity", "complexity_expand_num_leaves_high_1"])
 
     def test_projected_total_counts_new_candidates_of_remaining_root_rounds(self):
-        # from sampling on, current = (31 leaves, 20): sampling 8 new (1.0/1.0 is current),
-        # reg_lambda 2, class_weight 1, num_leaves_recheck {15, 63} 2, n_estimators_recheck 4
+        # upper bound from sampling on, current = (31 leaves, 20): sampling grid 9 - 1 (current is in
+        # it) = 8, reg_lambda 3 - 1 = 2, class_weight 2 - 1 = 1, num_leaves_recheck 2 steps,
+        # n_estimators_recheck 4 offsets; extension rounds are not counted
         total = gb.projected_total(self.cfg, self.used30, self.index["sampling"], self.base)
         self.assertEqual(total, 30 + 8 + 2 + 1 + 2 + 4)
+
+    def test_projected_total_counts_candidates_already_in_used_ids(self):
+        # the 9 sampling configs are all logged already, yet later rounds run around the CHOSEN
+        # config, so the projection still counts all 17 candidates of the remaining rounds
+        used = {gb.config_id(c) for c in gb.round_candidates(self.cfg["rounds"][self.index["sampling"]],
+                                                              self.base)}
+        total = gb.projected_total(self.cfg, used, self.index["sampling"], self.base)
+        self.assertEqual(total, 9 + 8 + 2 + 1 + 2 + 4)
+
+    def test_projected_total_counts_relative_steps_that_fall_off_the_ladder(self):
+        # num_leaves=4 is the ladder floor: num_leaves_recheck is projected with both steps (2)
+        total = gb.projected_total(self.cfg, set(), self.index["num_leaves_recheck"],
+                                   {**self.base, "num_leaves": 4})
+        self.assertEqual(total, 2 + 4)
+
+    def test_real_config_first_n_estimators_expansion_fits_the_budget(self):
+        # 20 configs used after n_estimators; 29 projected for the rest; +5 for the expansion = 54
+        used20 = {f"dummy-{i}" for i in range(20)}
+        pool = self.pool([({"n_estimators": v}, 0.6 if v == 1000 else 0.5) for v in range(50, 1001, 50)])
+        self.assertEqual(gb.projected_total(self.cfg, used20, self.index["preprocessing"], self.base), 49)
+        new, skipped = gb.propose_expansions(self.cfg, "n_estimators", pool, self.base, used20,
+                                             self.index["preprocessing"])
+        self.assertEqual([r["name"] for r in new], ["n_estimators_expand_n_estimators_high_1"])
+        self.assertEqual(skipped, [])
 
     def test_num_leaves_edge_expands_with_all_min_child_samples(self):
         pool = self.grid({"num_leaves": 63, "min_child_samples": 50},
@@ -586,15 +617,58 @@ class SmokeTests(unittest.TestCase):
             return ([expansion], []) if group == "complexity" else ([], [])
 
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(gb, "propose_expansions", side_effect=propose):
-            out = self.run_fixture(tmp)
+                mock.patch.object(gb, "git_commit", return_value="1234e56"):
+            with mock.patch.object(gb, "propose_expansions", side_effect=propose):
+                out = self.run_fixture(tmp)
             saved = gb.load_config(Path(tmp) / "config.yaml")
-            folds = pd.read_csv(Path(tmp) / "out" / "cv_folds.csv")
+            before = gb._read_log(Path(tmp) / "out" / "cv_folds.csv", gb.FOLD_COLUMNS)
+            # resume on the saved config, real expansion rule, a different commit
+            with mock.patch.object(gb, "git_commit", return_value="abcdef0"), \
+                    mock.patch.object(gb, "select_tolerance", wraps=gb.select_tolerance) as spy:
+                resumed = gb.run_cv(saved, Path(tmp) / "config.yaml", self.X, self.y, self.folds,
+                                    Path(tmp) / "out")
+            after = gb._read_log(Path(tmp) / "out" / "cv_folds.csv", gb.FOLD_COLUMNS)
         self.assertEqual((out.status, out.new_rounds), ("needs_commit", [expansion["name"]]))
         self.assertEqual([r["name"] for r in saved["rounds"]],
                          ["n_estimators", "preprocessing", "complexity", expansion["name"]])
-        self.assertEqual(len(folds), 6 * 2)
-        self.assertEqual(set(folds["round"]), {"n_estimators", "preprocessing", "complexity"})
+        self.assertEqual(len(before), 6 * 2)
+        self.assertEqual(set(before["round"]), {"n_estimators", "preprocessing", "complexity"})
+        self.assertEqual(resumed.status, "done")
+        # earlier rows unchanged (git_commit kept as the string "1234e56", fit_seconds kept)
+        pd.testing.assert_frame_equal(after.iloc[:len(before)], before)
+        self.assertEqual(set(before["git_commit"]), {"1234e56"})
+        new_rows = after.iloc[len(before):]
+        variant_new = new_rows[new_rows.scheme == "variant"]
+        self.assertEqual(set(variant_new["round"]), {expansion["name"]})
+        self.assertEqual(len(variant_new), 2 * 2)  # (63, 20) and (63, 50) x 2 folds
+        self.assertEqual(set(variant_new["git_commit"]), {"abcdef0"})
+        pools = [c.args[0] for c in spy.call_args_list if c.args[1] == ["num_leaves", "min_child_samples"]]
+        self.assertEqual(len(pools), 1)
+        self.assertEqual(len(pools[0]), 6)  # current + 3 complexity + 2 expansion configs
+        self.assertEqual(set(variant_new["config_id"]) - set(pools[0]["config_id"]), set())
+
+    def test_budget_guard_stops_before_fitting_a_round_that_would_exceed_it(self):
+        cfg = gb.load_config(FIXTURE)
+        cfg["selection"]["budget"] = 3  # n_estimators 2 + preprocessing 1 = 3; complexity adds 3
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = Path(tmp) / "config.yaml"
+            gb.save_config(cfg, config_path)
+            with self.assertRaisesRegex(RuntimeError, "complexity.*6"):
+                gb.run_cv(cfg, config_path, self.X, self.y, self.folds, Path(tmp) / "out")
+            logged = pd.read_csv(Path(tmp) / "out" / "cv_folds.csv")
+        self.assertEqual(set(logged["round"]), {"n_estimators", "preprocessing"})
+
+
+class LogHandlingTests(unittest.TestCase):
+    def test_write_skipped_dedupes_on_round_param_side_keeping_first(self):
+        note = {"round": "complexity", "param": "num_leaves", "side": "high", "new_configs": 4}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "skipped.csv"
+            gb._write_skipped(path, [{**note, "projected_total": 62}])
+            gb._write_skipped(path, [{**note, "projected_total": 70},
+                                     {**note, "side": "low", "projected_total": 65}])
+            rows = pd.read_csv(path)
+        self.assertEqual(rows[["side", "projected_total"]].values.tolist(), [["high", 62], ["low", 65]])
 
 
 if __name__ == "__main__":

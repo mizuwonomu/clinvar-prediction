@@ -104,6 +104,8 @@ def validate_config(cfg: dict) -> None:
 
     for rnd in cfg["rounds"]:
         where = f"round {rnd['name']}"
+        if rnd.get("rule") not in ("tolerance", "must_beat_current"):
+            raise ValueError(f"{where}: rule {rnd.get('rule')!r} must be tolerance or must_beat_current")
         for key, values in rnd.get("params", {}).items():
             if key not in PARAM_TYPES:
                 raise ValueError(f"{where}: unknown param {key}")
@@ -351,12 +353,24 @@ def group_rounds(cfg: dict, name: str) -> list[dict]:
 
 
 def projected_total(cfg: dict, used_ids: set[str], from_index: int, current: dict) -> int:
-    """Configs used so far plus the new candidates of every root round from `from_index` on."""
-    seen = set(used_ids) | {config_id(current)}
+    """Upper bound on configs used once every root round from `from_index` on has run.
+
+    Later rounds run around the config chosen at the end of the current group, which can differ
+    from `current`, so their candidates are counted in full: a `params` round contributes its grid
+    size (minus one when `current` lies in the grid), a `relative` round every declared step or
+    offset (out-of-range values included). `used_ids` is not subtracted from future rounds."""
+    total = len(used_ids)
     for rnd in cfg["rounds"][from_index:]:
-        if "extends" not in rnd:
-            seen |= {config_id(c) for c in round_candidates(rnd, current)}
-    return len(used_ids) + len(seen - set(used_ids) - {config_id(current)})
+        if "extends" in rnd:
+            continue
+        if "params" in rnd:
+            size = int(np.prod([len(values) for values in rnd["params"].values()]))
+            inside = all(current[key] in values for key, values in rnd["params"].items())
+            total += size - int(inside)
+        else:
+            total += sum(len(spec["steps"] if "ladder" in spec else spec["offsets"])
+                         for spec in rnd["relative"].values())
+    return total
 
 
 def _new_config_ids(rnd: dict, current: dict, used_ids: set[str]) -> set[str]:
@@ -480,8 +494,14 @@ def evaluate(cfg: dict, candidates: list[tuple[str, dict, str]], X, y, fold_col:
     return (pd.DataFrame(fold_rows, columns=FOLD_COLUMNS), pd.DataFrame(curve_rows, columns=CURVE_COLUMNS))
 
 
+TEXT_COLUMNS = ("config_id", "params", "round", "scheme", "git_commit")
+
+
 def _read_log(path: Path, columns: list[str]) -> pd.DataFrame:
-    return pd.read_csv(path) if path.exists() else pd.DataFrame(columns=columns)
+    """Read a log with identifier columns kept as text ('1234e56' must not become a float)."""
+    if not path.exists():
+        return pd.DataFrame(columns=columns)
+    return pd.read_csv(path, dtype={c: str for c in TEXT_COLUMNS if c in columns})
 
 
 def _append(frame: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
@@ -495,8 +515,10 @@ def _write_skipped(path: Path, notes: list[dict]) -> None:
         return
     new = pd.DataFrame(notes, columns=SKIPPED_COLUMNS)
     old = pd.read_csv(path) if path.exists() else pd.DataFrame(columns=SKIPPED_COLUMNS)
-    seen = {tuple(row) for row in old.itertuples(index=False, name=None)}
-    fresh = new[[tuple(row) not in seen for row in new.itertuples(index=False, name=None)]]
+    key = ["round", "param", "side"]
+    seen = {tuple(row) for row in old[key].itertuples(index=False, name=None)}
+    fresh = new[[tuple(row) not in seen for row in new[key].itertuples(index=False, name=None)]]
+    fresh = fresh.drop_duplicates(key, keep="first")
     if not fresh.empty or not path.exists():
         _append(old, fresh).to_csv(path, index=False)
 
@@ -546,6 +568,10 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
                     queued.add(cid)
                     todo.append((cid, params, rnd["name"]))
             if todo:
+                n_after = len(logged_ids("variant") | {cid for cid, _, _ in todo})
+                if n_after > cfg["selection"]["budget"]:
+                    raise RuntimeError(f"round {rnd['name']}: {n_after} variant configurations would "
+                                       f"exceed the budget of {cfg['selection']['budget']}")
                 new_folds, new_curves = evaluate(cfg, todo, X, y, folds["variant_fold"], "variant", commit)
                 log, curves = _append(log, new_folds), _append(curves, new_curves)
             flush()
