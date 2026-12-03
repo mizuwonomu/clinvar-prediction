@@ -445,6 +445,58 @@ class FinalStageTests(unittest.TestCase):
         self.assertEqual(top, 150)
 
 
+class NotebookTableTests(unittest.TestCase):
+    @staticmethod
+    def fold_rows(leaves, valid_aps, train_aps, rnd="complexity", scheme="variant"):
+        return [{"config_id": f"cfg{leaves}", "params": json.dumps({"num_leaves": leaves}),
+                 "round": rnd, "scheme": scheme, "fold": i + 1, "train_ap": t, "valid_ap": v,
+                 "gap": t - v}
+                for i, (v, t) in enumerate(zip(valid_aps, train_aps))]
+
+    def test_tree_curve_table_hand_values(self):
+        # n_trees 50: valid_ap [0.4, 0.6] -> mean 0.5, std(ddof=1) = 0.1414, se = 0.1414 / sqrt(2) = 0.1
+        rows = []
+        for fold, (tr50, va50, tr10, va10) in enumerate([(0.9, 0.4, 0.7, 0.3), (0.7, 0.6, 0.5, 0.3)], 1):
+            rows += [{"config_id": "a", "scheme": "variant", "fold": fold, "n_trees": 50,
+                      "train_ap": tr50, "valid_ap": va50},
+                     {"config_id": "a", "scheme": "variant", "fold": fold, "n_trees": 10,
+                      "train_ap": tr10, "valid_ap": va10},
+                     {"config_id": "b", "scheme": "variant", "fold": fold, "n_trees": 50,
+                      "train_ap": 0.0, "valid_ap": 0.0},
+                     {"config_id": "a", "scheme": "gene", "fold": fold, "n_trees": 50,
+                      "train_ap": 0.0, "valid_ap": 0.0}]
+        table = gb.tree_curve_table(pd.DataFrame(rows), "a")
+        self.assertEqual(table.columns.tolist(),
+                         ["n_trees", "train_ap_mean", "train_ap_se", "valid_ap_mean", "valid_ap_se"])
+        self.assertEqual(table["n_trees"].tolist(), [10, 50])
+        last = table.iloc[1]
+        self.assertAlmostEqual(last["valid_ap_mean"], 0.5)
+        self.assertAlmostEqual(last["valid_ap_se"], 0.1)
+        self.assertAlmostEqual(last["train_ap_mean"], 0.8)
+        self.assertAlmostEqual(last["train_ap_se"], 0.1)
+        self.assertAlmostEqual(table.iloc[0]["valid_ap_se"], 0.0)
+
+    def test_validation_curve_table_orders_values(self):
+        rows = (self.fold_rows(63, [0.50, 0.54], [0.9, 0.9]) + self.fold_rows(15, [0.30, 0.34], [0.5, 0.5])
+                + self.fold_rows(31, [0.40, 0.44], [0.7, 0.7])
+                + self.fold_rows(99, [0.99, 0.99], [1.0, 1.0], rnd="other")
+                + self.fold_rows(7, [0.99, 0.99], [1.0, 1.0], scheme="gene"))
+        table = gb.validation_curve_table(pd.DataFrame(rows), ["complexity"], "num_leaves")
+        self.assertEqual(table.columns.tolist(), ["value", "train_ap_mean", "train_ap_se",
+                                                  "valid_ap_mean", "valid_ap_se", "gap_mean"])
+        self.assertEqual(table["value"].tolist(), [15, 31, 63])
+        np.testing.assert_allclose(table["valid_ap_mean"], [0.32, 0.42, 0.52])
+        # std of (0.30, 0.34) with ddof=1 is 0.0282843; / sqrt(2) = 0.02
+        np.testing.assert_allclose(table["valid_ap_se"], [0.02, 0.02, 0.02])
+        np.testing.assert_allclose(table["gap_mean"], [0.18, 0.28, 0.38])
+
+    def test_validation_curve_table_rejects_mixed_configs_per_value(self):
+        mixed = pd.DataFrame(self.fold_rows(15, [0.3, 0.4], [0.5, 0.5]) +
+                             [{**row, "config_id": "other"} for row in self.fold_rows(15, [0.5, 0.6], [0.7, 0.7])])
+        with self.assertRaisesRegex(ValueError, "more than one config_id"):
+            gb.validation_curve_table(mixed, ["complexity"], "num_leaves")
+
+
 class SmokeTests(unittest.TestCase):
     """End-to-end CV on 2,000 train rows with two folds and the small fixture config."""
 

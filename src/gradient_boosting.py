@@ -658,7 +658,8 @@ def run_report_only(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, out
                 for kind in cfg["report_only"]["preprocessing"]]
     for spec in cfg["report_only"]["learning_rates"]:
         shifted = {**cfg, "fixed": {**cfg["fixed"], "learning_rate": spec["learning_rate"]}}
-        variants.append((f"learning_rate={spec['learning_rate']}", shifted, params, max(spec["curve_max"], params["n_estimators"])))
+        variants.append((f"learning_rate={spec['learning_rate']}", shifted, params,
+                         max(spec["curve_max"], params["n_estimators"])))
 
     fold_frames, curve_frames = [], []
     for label, variant_cfg, variant_params, curve_max in variants:
@@ -714,6 +715,43 @@ def final_fit_and_test(cfg: dict, config_path: Path, output_dir: Path, checkpoin
     output_dir.mkdir(parents=True, exist_ok=True)
     pd.DataFrame([metrics], columns=TEST_METRIC_COLUMNS).to_csv(metrics_path, index=False)
     return metrics
+
+
+# --------------------------------------------------------------------------
+# Notebook tables
+# --------------------------------------------------------------------------
+
+def _mean_se(group: pd.DataFrame, column: str) -> tuple[float, float]:
+    return group[column].mean(), group[column].std(ddof=1) / np.sqrt(len(group))
+
+
+def validation_curve_table(folds: pd.DataFrame, rounds: list[str], param: str) -> pd.DataFrame:
+    """Train/valid AP (mean, SE over fold rows) per value of `param`, variant scheme, given rounds."""
+    rows = folds[(folds["scheme"] == "variant") & folds["round"].isin(rounds)].copy()
+    rows["value"] = [json.loads(text)[param] for text in rows["params"]]
+    if (rows.groupby("value")["config_id"].nunique() > 1).any():
+        raise ValueError(f"more than one config_id shares a {param} value: filter the other parameters first")
+    out = []
+    for value, group in rows.groupby("value", sort=True):
+        train_mean, train_se = _mean_se(group, "train_ap")
+        valid_mean, valid_se = _mean_se(group, "valid_ap")
+        out.append({"value": value, "train_ap_mean": train_mean, "train_ap_se": train_se,
+                    "valid_ap_mean": valid_mean, "valid_ap_se": valid_se, "gap_mean": group["gap"].mean()})
+    return pd.DataFrame(out, columns=["value", "train_ap_mean", "train_ap_se", "valid_ap_mean",
+                                      "valid_ap_se", "gap_mean"])
+
+
+def tree_curve_table(curves: pd.DataFrame, config_id: str, scheme: str = "variant") -> pd.DataFrame:
+    """Train/valid AP (mean, SE over folds) at each logged tree count of one config."""
+    rows = curves[(curves["config_id"] == config_id) & (curves["scheme"] == scheme)]
+    out = []
+    for n_trees, group in rows.groupby("n_trees", sort=True):
+        train_mean, train_se = _mean_se(group, "train_ap")
+        valid_mean, valid_se = _mean_se(group, "valid_ap")
+        out.append({"n_trees": n_trees, "train_ap_mean": train_mean, "train_ap_se": train_se,
+                    "valid_ap_mean": valid_mean, "valid_ap_se": valid_se})
+    return pd.DataFrame(out, columns=["n_trees", "train_ap_mean", "train_ap_se", "valid_ap_mean",
+                                      "valid_ap_se"])
 
 
 # --------------------------------------------------------------------------
