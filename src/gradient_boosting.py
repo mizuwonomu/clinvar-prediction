@@ -17,7 +17,9 @@ import yaml
 from lightgbm import LGBMClassifier
 from scipy import sparse
 from sklearn.base import clone
-from sklearn.metrics import average_precision_score, log_loss, roc_auc_score
+from sklearn.metrics import (accuracy_score, average_precision_score, confusion_matrix, f1_score,
+                             log_loss, precision_recall_curve, precision_score, recall_score,
+                             roc_auc_score)
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer
 
@@ -439,11 +441,12 @@ def git_commit() -> str:
 
 
 def evaluate(cfg: dict, candidates: list[tuple[str, dict, str]], X, y, fold_col: pd.Series,
-             scheme: str, commit: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+             scheme: str, commit: str, curve_max: int | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Score (config_id, params, round) candidates; one fit per (group without n_estimators) x fold."""
     root = next(r for r in cfg["rounds"] if r["name"] == "n_estimators")
     step = root["curve_step"]
-    curve_max = curve_max_for(cfg, [params for _, params, _ in candidates])
+    if curve_max is None:
+        curve_max = curve_max_for(cfg, [params for _, params, _ in candidates])
     groups: dict[str, list[tuple[str, dict, str]]] = {}
     for item in candidates:
         key = json.dumps({k: v for k, v in item[1].items() if k != "n_estimators"}, sort_keys=True)
@@ -589,11 +592,13 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
 
 
 # --------------------------------------------------------------------------
-# CLI
+# Threshold, freeze, report and test stages (spec section 4.6, contract sections 9-10)
 # --------------------------------------------------------------------------
 
-DEFAULT_CONFIG = CONFIGS / "gradient_boosting.yaml"
-DEFAULT_OUTPUT = RESULTS / "gradient_boosting"
+TEST_METRIC_COLUMNS = ["model", "config_id", "params", "threshold", "n_test", "accuracy", "precision",
+                       "recall", "f1", "ap", "roc_auc", "log_loss", "tn", "fp", "fn", "tp",
+                       "git_commit", "seed"]
+N_TEST = 13038
 
 
 def _config_is_uncommitted(path: Path) -> bool:
@@ -602,24 +607,175 @@ def _config_is_uncommitted(path: Path) -> bool:
     return bool(done.stdout.strip())
 
 
+def f1_max_threshold(y: np.ndarray, proba: np.ndarray) -> float:
+    """First threshold reaching the highest F1 on the precision-recall curve."""
+    precision, recall, thresholds = precision_recall_curve(y, proba)
+    precision, recall = precision[:-1], recall[:-1]
+    total = precision + recall
+    f1 = np.divide(2 * precision * recall, total, out=np.zeros_like(total), where=total > 0)
+    return float(thresholds[int(np.argmax(f1))])
+
+
+def out_of_fold_proba(cfg: dict, params: dict, X, y, fold_col: pd.Series) -> np.ndarray:
+    """Predicted P(CLASS=1) for every row from a model fitted on the other folds."""
+    fold_values = np.asarray(fold_col)
+    oof = np.full(len(X), np.nan)
+    for fold in sorted(np.unique(fold_values)):
+        valid = fold_values == fold
+        pipe = build_pipeline(cfg, params, params["n_estimators"]).fit(X[~valid], y[~valid])
+        oof[valid] = pipe.predict_proba(X[valid])[:, 1]
+    if np.isnan(oof).any():
+        raise ValueError("out-of-fold predictions contain NaN")
+    return oof
+
+
+def freeze(cfg: dict, config_path: Path, selected_id: str, params: dict, cv_ap: float,
+           cv_ap_se: float, threshold: float) -> None:
+    """Write the chosen configuration and threshold into the config's `final` block, once."""
+    if cfg["final"] is not None:
+        raise ValueError("final is already frozen")
+    cfg["final"] = {"config_id": selected_id,
+                    "params": {key: params[key] for key in TUNED_KEYS},
+                    "threshold": float(threshold), "cv_ap": float(cv_ap), "cv_ap_se": float(cv_ap_se)}
+    save_config(cfg, config_path)
+
+
+def require_final_committed(cfg: dict, config_path: Path) -> None:
+    if cfg["final"] is None:
+        raise ValueError("final is not frozen yet: run freeze first")
+    path = Path(config_path).resolve()
+    if path.is_relative_to(ROOT.resolve()) and _config_is_uncommitted(path):
+        raise RuntimeError(f"{path} has uncommitted changes: commit the frozen final before this stage")
+
+
+def run_report_only(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: Path) -> None:
+    """Report-only variants at the frozen params; never touches the selection logs."""
+    require_final_committed(cfg, config_path)
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    params, commit = cfg["final"]["params"], git_commit()
+    variants = [(f"preprocessing={kind}", cfg, {**params, "preprocessing": kind}, None)
+                for kind in cfg["report_only"]["preprocessing"]]
+    for spec in cfg["report_only"]["learning_rates"]:
+        shifted = {**cfg, "fixed": {**cfg["fixed"], "learning_rate": spec["learning_rate"]}}
+        variants.append((f"learning_rate={spec['learning_rate']}", shifted, params, max(spec["curve_max"], params["n_estimators"])))
+
+    fold_frames, curve_frames = [], []
+    for label, variant_cfg, variant_params, curve_max in variants:
+        candidate = [(config_id(variant_params), variant_params, "report_only")]
+        new_folds, new_curves = evaluate(variant_cfg, candidate, X, y, folds["variant_fold"],
+                                         "variant", commit, curve_max=curve_max)
+        fold_frames.append(new_folds.assign(variant_label=label))
+        curve_frames.append(new_curves.assign(variant_label=label))
+    pd.concat(fold_frames, ignore_index=True)[[*FOLD_COLUMNS, "variant_label"]].to_csv(
+        output_dir / "report_only.csv", index=False)
+    pd.concat(curve_frames, ignore_index=True)[[*CURVE_COLUMNS, "variant_label"]].to_csv(
+        output_dir / "report_only_curves.csv", index=False)
+
+
+def final_fit_and_test(cfg: dict, config_path: Path, output_dir: Path, checkpoint_dir: Path,
+                       feature_dir: Path = FEATURE_RETAINED) -> dict:
+    """Refit on all train rows with the frozen params and score the test set exactly once."""
+    require_final_committed(cfg, config_path)
+    output_dir, checkpoint_dir = Path(output_dir), Path(checkpoint_dir)
+    metrics_path = output_dir / "test_metrics.csv"
+    if metrics_path.exists():
+        raise FileExistsError(f"{metrics_path} exists: the test set is used only once")
+
+    final = cfg["final"]
+    X, y, _ = load_train(feature_dir)
+    model = build_pipeline(cfg, final["params"], final["params"]["n_estimators"]).fit(X, y)
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    joblib.dump(model, checkpoint_dir / "lightgbm_model.joblib", compress=3)
+
+    # First and only read of the test inputs and labels: threshold and model are already frozen.
+    X_test = read_model_inputs(Path(feature_dir), "RandomForest", "test")
+    y_test = pd.read_csv(Path(feature_dir) / "y_test.csv", index_col="source_row")["CLASS"].astype(int)
+    try:
+        pd.testing.assert_index_equal(X_test.index, y_test.index)
+    except AssertionError as error:
+        raise ValueError(f"test files do not align on source_row: {error}") from error
+    if len(X_test) != N_TEST:
+        raise ValueError(f"expected {N_TEST} test rows, got {len(X_test)}")
+
+    proba = model.predict_proba(X_test)[:, 1]
+    pred = (proba >= final["threshold"]).astype(int)
+    tn, fp, fn, tp = confusion_matrix(y_test, pred, labels=[0, 1]).ravel()
+    metrics = {"model": MODEL_LABEL, "config_id": final["config_id"],
+               "params": json.dumps({**cfg["fixed"], **final["params"]}, sort_keys=True),
+               "threshold": final["threshold"], "n_test": len(y_test),
+               "accuracy": accuracy_score(y_test, pred),
+               "precision": precision_score(y_test, pred, zero_division=0),
+               "recall": recall_score(y_test, pred, zero_division=0),
+               "f1": f1_score(y_test, pred, zero_division=0),
+               "ap": average_precision_score(y_test, proba), "roc_auc": roc_auc_score(y_test, proba),
+               "log_loss": log_loss(y_test, proba), "tn": int(tn), "fp": int(fp), "fn": int(fn),
+               "tp": int(tp), "git_commit": git_commit(), "seed": cfg["fixed"]["random_state"]}
+    output_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame([metrics], columns=TEST_METRIC_COLUMNS).to_csv(metrics_path, index=False)
+    return metrics
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+DEFAULT_CONFIG = CONFIGS / "gradient_boosting.yaml"
+DEFAULT_OUTPUT = RESULTS / "gradient_boosting"
+CHECKPOINT_DIR = ROOT / "checkpoints" / "gradient_boosting"
+
+
+def _freeze_command(config_path: Path, output_dir: Path) -> None:
+    cfg = load_config(config_path)
+    X, y, folds = load_train()
+    outcome = run_cv(cfg, config_path, X, y, folds, output_dir)
+    if outcome.status != "done":
+        sys.exit(f"cv is not finished (status {outcome.status}): commit new rounds and rerun cv first")
+    oof = out_of_fold_proba(cfg, outcome.selected_params, X, y, folds["variant_fold"])
+    threshold = f1_max_threshold(np.asarray(y), oof)
+    summary = pd.read_csv(Path(output_dir) / "cv_summary.csv")
+    row = summary[(summary["config_id"] == outcome.selected_id) & (summary["scheme"] == "variant")].iloc[0]
+    freeze(cfg, config_path, outcome.selected_id, outcome.selected_params,
+           row["valid_ap_mean"], row["valid_ap_se"], threshold)
+    print(f"Frozen {outcome.selected_id}: threshold={threshold:.6f}, "
+          f"CV AP={row['valid_ap_mean']:.6f} +/- {row['valid_ap_se']:.6f}")
+    print("Next: commit the config, then record the config, threshold, CV AP +/- SE and the freeze "
+          "commit in .knowledge/gradient_boosting.md")
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="LightGBM tuning on ClinVar Conflicting")
     sub = parser.add_subparsers(dest="command", required=True)
-    cv = sub.add_parser("cv", help="run the resumable round-by-round CV")
-    cv.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
-    cv.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+    helps = {"cv": "run the resumable round-by-round CV",
+             "freeze": "pick the threshold from out-of-fold predictions and write final",
+             "report": "run the report-only variants at the frozen params",
+             "test": "refit on all train rows and score the test set once"}
+    for name, text in helps.items():
+        command = sub.add_parser(name, help=text)
+        command.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+        command.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args(argv)
 
     config_path = args.config.resolve()
-    if config_path == DEFAULT_CONFIG.resolve() and _config_is_uncommitted(config_path):
-        sys.exit(f"{config_path} has uncommitted changes: commit the config before running cv")
+    if args.command in ("cv", "freeze") and config_path == DEFAULT_CONFIG.resolve() \
+            and _config_is_uncommitted(config_path):
+        sys.exit(f"{config_path} has uncommitted changes: commit the config before running {args.command}")
+    if args.command == "freeze":
+        _freeze_command(config_path, args.output_dir)
+        return
     cfg = load_config(config_path)
-    X, y, folds = load_train()
-    outcome = run_cv(cfg, config_path, X, y, folds, args.output_dir)
-    print(outcome)
-    if outcome.status == "needs_commit":
-        print("New rounds written to the config, commit it and rerun: " + ", ".join(outcome.new_rounds))
-        sys.exit(3)
+    if args.command == "report":
+        X, y, folds = load_train()
+        run_report_only(cfg, config_path, X, y, folds, args.output_dir)
+    elif args.command == "test":
+        print(final_fit_and_test(cfg, config_path, args.output_dir, CHECKPOINT_DIR))
+    else:
+        X, y, folds = load_train()
+        outcome = run_cv(cfg, config_path, X, y, folds, args.output_dir)
+        print(outcome)
+        if outcome.status == "needs_commit":
+            print("New rounds written to the config, commit it and rerun: " + ", ".join(outcome.new_rounds))
+            sys.exit(3)
 
 
 if __name__ == "__main__":

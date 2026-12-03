@@ -389,6 +389,62 @@ class EdgeRuleTests(unittest.TestCase):
         self.assertEqual(result, ([], []))
 
 
+class FinalStageTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.config_path = self.tmp / "config.yaml"
+        shutil.copy(FIXTURE, self.config_path)
+        self.cfg = gb.load_config(self.config_path)
+        self.params = self.cfg["baseline"]
+
+    def with_final(self):
+        cfg = gb.load_config(self.config_path)
+        gb.freeze(cfg, self.config_path, gb.config_id(self.params), self.params, 0.51, 0.003, 0.35)
+        return gb.load_config(self.config_path)
+
+    def test_f1_threshold_hand_value(self):
+        # F1 at 0.35 is 0.8, above 0.667 at 0.1/0.4 and 0.667 at 0.8
+        threshold = gb.f1_max_threshold(np.array([0, 0, 1, 1]), np.array([0.1, 0.4, 0.35, 0.8]))
+        self.assertAlmostEqual(threshold, 0.35)
+
+    def test_freeze_writes_once(self):
+        cfg = self.with_final()
+        self.assertEqual(cfg["final"], {"config_id": gb.config_id(self.params),
+                                        "params": self.params, "threshold": 0.35,
+                                        "cv_ap": 0.51, "cv_ap_se": 0.003})
+        with self.assertRaises(ValueError):
+            gb.freeze(cfg, self.config_path, "id", self.params, 0.51, 0.003, 0.35)
+
+    def test_test_stage_refuses_without_final(self):
+        with self.assertRaisesRegex(ValueError, "final"):
+            gb.final_fit_and_test(self.cfg, self.config_path, self.tmp, self.tmp)
+
+    def test_test_stage_refuses_second_run(self):
+        cfg = self.with_final()
+        (self.tmp / "test_metrics.csv").write_text("model\n")
+        with self.assertRaises(FileExistsError):
+            gb.final_fit_and_test(cfg, self.config_path, self.tmp, self.tmp)
+
+    def test_report_only_refuses_without_final(self):
+        with self.assertRaisesRegex(ValueError, "final"):
+            gb.run_report_only(self.cfg, self.config_path, None, None, None, self.tmp)
+
+    def test_report_only_curve_covers_frozen_tree_count(self):
+        X, y, folds = gb.load_train()
+        X = X.sample(300, random_state=42)
+        y, folds = y.loc[X.index], folds.loc[X.index].copy()
+        folds["variant_fold"] = folds["variant_fold"] % 2 + 1
+        params = {**self.params, "n_estimators": 150}
+        cfg = gb.load_config(self.config_path)
+        gb.freeze(cfg, self.config_path, gb.config_id(params), params, 0.5, 0.01, 0.3)
+        gb.run_report_only(gb.load_config(self.config_path), self.config_path, X, y, folds, self.tmp / "out")
+        curves = pd.read_csv(self.tmp / "out" / "report_only_curves.csv")
+        top = curves[curves["variant_label"] == "learning_rate=0.1"]["n_trees"].max()
+        self.assertEqual(top, 150)
+
+
 class SmokeTests(unittest.TestCase):
     """End-to-end CV on 2,000 train rows with two folds and the small fixture config."""
 
