@@ -1,0 +1,49 @@
+model: LGBMClassifier
+input_set: RandomForest
+preprocessing: A
+fixed: {objective: binary, learning_rate: 0.05, max_depth: -1, subsample_freq: 1, random_state: 42, deterministic: true, force_row_wise: true, n_jobs: 6, verbose: -1}
+baseline: {preprocessing: A, n_estimators: 200, num_leaves: 31, min_child_samples: 20, subsample: 1.0, colsample_bytree: 1.0, reg_lambda: 0.0, is_unbalance: false}
+rounds:
+- name: n_estimators
+  reason: Chọn số cây từ đường cong 50 đến 1000 cây, mỗi 50 cây, ở learning rate 0.05 cố định; chỉ mở rộng phía trên nếu điểm tốt nhất nằm sát biên 1000
+  rule: tolerance
+  curve_step: 50
+  params: {n_estimators: [50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800, 850, 900, 950, 1000]}
+  expand: {n_estimators: {high: [[1050, 1100, 1150, 1200, 1250], [1300, 1350, 1400, 1450, 1500]]}}
+- name: preprocessing
+  reason: So sánh hai cách tiền xử lý A và B với số cây đã chọn; chỉ đổi sang B khi B thắng rõ
+  rule: must_beat_current
+  params: {preprocessing: [A, B]}
+- name: complexity
+  reason: Lưới độ phức tạp cây gồm num_leaves và min_child_samples; chọn cấu hình đơn giản nhất trong vùng dung sai
+  rule: tolerance
+  params: {num_leaves: [15, 31, 63], min_child_samples: [20, 50, 100, 200]}
+  expand: {num_leaves: {low: [[7], [4]], high: [[127], [255]]}, min_child_samples: {low: [[10], [5]], high: [[500], [1000]]}}
+- name: sampling
+  reason: Lấy mẫu hàng và cột để giảm phương sai; subsample và colsample_bytree chỉ mở rộng phía thấp vì 1.0 là biên trên
+  rule: tolerance
+  params: {subsample: [1.0, 0.8, 0.6], colsample_bytree: [1.0, 0.8, 0.5]}
+  expand: {subsample: {low: [[0.4], [0.2]]}, colsample_bytree: {low: [[0.3], [0.2]]}}
+- name: reg_lambda
+  reason: Điều chuẩn L2 trên trọng số lá; 0.0 là biên thấp nên chỉ mở rộng phía cao
+  rule: tolerance
+  params: {reg_lambda: [0.0, 1.0, 10.0]}
+  expand: {reg_lambda: {high: [[100.0], [1000.0]]}}
+- name: class_weight
+  reason: Thử is_unbalance để bù lệch lớp; giữ is_unbalance=false trừ khi bật nó cho điểm tốt hơn ngoài dung sai
+  rule: tolerance
+  params: {is_unbalance: [false, true]}
+- name: num_leaves_recheck
+  reason: Kiểm tra lại num_leaves quanh giá trị đã chọn theo bậc thang vì các tham số khác đã thay đổi; đơn vị mở rộng là bước bậc thang
+  rule: tolerance
+  relative: {num_leaves: {ladder: [4, 7, 15, 31, 63, 127, 255], steps: [-1, 1]}}
+  expand: {num_leaves: {low: [[-2], [-3]], high: [[2], [3]]}}
+- name: n_estimators_recheck
+  reason: Kiểm tra lại số cây quanh giá trị đã chọn vì độ phức tạp và lấy mẫu đã đổi; đơn vị mở rộng là số cây
+  rule: tolerance
+  relative: {n_estimators: {offsets: [-100, -50, 50, 100], minimum: 50}}
+  expand: {n_estimators: {low: [[-150], [-200]], high: [[150], [200]]}}
+simplicity_order: {n_estimators: ascending, preprocessing: [A, B], num_leaves: ascending, min_child_samples: descending, subsample: ascending, colsample_bytree: ascending, reg_lambda: descending, is_unbalance: [false, true]}
+selection: {tolerance_floor: 0.002, min_gain_over_baseline: 0.002, min_folds_up_vs_baseline: 4, budget: 60}
+report_only: {preprocessing: [A, B], learning_rates: [{learning_rate: 0.1, curve_max: 1000}, {learning_rate: 0.02, curve_max: 2500}]}
+final: null
