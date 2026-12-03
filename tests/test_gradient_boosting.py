@@ -1,3 +1,4 @@
+import itertools
 import json
 import unittest
 from pathlib import Path
@@ -231,6 +232,158 @@ class SelectionTests(unittest.TestCase):
         log = pd.DataFrame(self.fold_rows(ref, [0.5] * 5) + self.fold_rows(cand, [0.6] * 4))
         with self.assertRaisesRegex(ValueError, "folds"):
             gb.beats(log, gb.config_id(cand), gb.config_id(ref), self.cfg)
+
+
+class EdgeRuleTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = gb.load_config()
+        self.base = self.cfg["baseline"]
+        names = [r["name"] for r in self.cfg["rounds"]]
+        self.index = {name: names.index(name) for name in names}
+        self.used30 = {f"dummy-{i}" for i in range(30)}
+
+    def pool(self, rows):
+        """rows: (params overrides, mean AP) -> the columns the edge rule reads."""
+        params = [{**self.base, **overrides} for overrides, _ in rows]
+        return pd.DataFrame({"config_id": [gb.config_id(p) for p in params],
+                             "params": [json.dumps(p, sort_keys=True) for p in params],
+                             "valid_ap_mean": [ap for _, ap in rows]})
+
+    def grid(self, best, **axes):
+        """Cartesian grid over the given axes; `best` (a dict of overrides) gets AP 0.6, others 0.5."""
+        keys = list(axes)
+        rows = []
+        for values in itertools.product(*(axes[k] for k in keys)):
+            overrides = dict(zip(keys, values))
+            rows.append((overrides, 0.6 if overrides == best else 0.5))
+        return self.pool(rows)
+
+    def with_rounds(self, *rounds):
+        cfg = dict(self.cfg)
+        cfg["rounds"] = list(self.cfg["rounds"]) + list(rounds)
+        return cfg
+
+    def test_group_rounds_returns_root_then_extensions_in_file_order(self):
+        ext = {"name": "complexity_expand_num_leaves_high_1", "extends": "complexity"}
+        cfg = self.with_rounds(ext)
+        self.assertEqual([r["name"] for r in gb.group_rounds(cfg, "complexity")],
+                         ["complexity", "complexity_expand_num_leaves_high_1"])
+
+    def test_projected_total_counts_new_candidates_of_remaining_root_rounds(self):
+        # from sampling on, current = (31 leaves, 20): sampling 8 new (1.0/1.0 is current),
+        # reg_lambda 2, class_weight 1, num_leaves_recheck {15, 63} 2, n_estimators_recheck 4
+        total = gb.projected_total(self.cfg, self.used30, self.index["sampling"], self.base)
+        self.assertEqual(total, 30 + 8 + 2 + 1 + 2 + 4)
+
+    def test_num_leaves_edge_expands_with_all_min_child_samples(self):
+        pool = self.grid({"num_leaves": 63, "min_child_samples": 50},
+                         num_leaves=[15, 31, 63], min_child_samples=[20, 50, 100, 200])
+        new, skipped = gb.propose_expansions(self.cfg, "complexity", pool, self.base,
+                                             self.used30, self.index["sampling"])
+        self.assertEqual([r["name"] for r in new], ["complexity_expand_num_leaves_high_1"])
+        self.assertEqual(new[0]["params"],
+                         {"num_leaves": [127], "min_child_samples": [20, 50, 100, 200]})
+        self.assertEqual(new[0]["extends"], "complexity")
+        self.assertEqual(new[0]["rule"], "tolerance")
+        self.assertEqual(new[0]["expansion"], {"param": "num_leaves", "side": "high", "step": 1})
+        self.assertEqual(new[0]["reason"], "Quy tắc mép: tốt nhất ở mép high của num_leaves (63)")
+        self.assertEqual(skipped, [])
+
+    def test_second_expansion_uses_next_declared_step(self):
+        first = {"name": "complexity_expand_num_leaves_high_1", "extends": "complexity",
+                 "expansion": {"param": "num_leaves", "side": "high", "step": 1}}
+        pool = self.grid({"num_leaves": 127, "min_child_samples": 50},
+                         num_leaves=[15, 31, 63, 127], min_child_samples=[20, 50, 100, 200])
+        new, _ = gb.propose_expansions(self.with_rounds(first), "complexity", pool, self.base,
+                                       self.used30, self.index["sampling"])
+        self.assertEqual([r["name"] for r in new], ["complexity_expand_num_leaves_high_2"])
+        self.assertEqual(new[0]["params"]["num_leaves"], [255])
+
+    def test_second_expansion_then_stop(self):
+        done = [{"name": f"complexity_expand_num_leaves_high_{k}", "extends": "complexity",
+                 "expansion": {"param": "num_leaves", "side": "high", "step": k}} for k in (1, 2)]
+        pool = self.grid({"num_leaves": 255, "min_child_samples": 50},
+                         num_leaves=[15, 31, 63, 127, 255], min_child_samples=[20, 50, 100, 200])
+        result = gb.propose_expansions(self.with_rounds(*done), "complexity", pool, self.base,
+                                       self.used30, self.index["sampling"])
+        self.assertEqual(result, ([], []))
+
+    def test_subsample_upper_bound_not_expanded(self):
+        pool = self.grid({"subsample": 1.0, "colsample_bytree": 0.8},
+                         subsample=[1.0, 0.8, 0.6], colsample_bytree=[1.0, 0.8, 0.5])
+        result = gb.propose_expansions(self.cfg, "sampling", pool, self.base,
+                                       self.used30, self.index["reg_lambda"])
+        self.assertEqual(result, ([], []))
+
+    def test_subsample_lower_edge_expands_with_all_colsample_values(self):
+        pool = self.grid({"subsample": 0.6, "colsample_bytree": 0.8},
+                         subsample=[1.0, 0.8, 0.6], colsample_bytree=[1.0, 0.8, 0.5])
+        new, _ = gb.propose_expansions(self.cfg, "sampling", pool, self.base,
+                                       self.used30, self.index["reg_lambda"])
+        self.assertEqual(new[0]["params"], {"subsample": [0.4], "colsample_bytree": [1.0, 0.8, 0.5]})
+
+    def test_expansion_over_budget_is_skipped(self):
+        pool = self.grid({"num_leaves": 63, "min_child_samples": 50},
+                         num_leaves=[15, 31, 63], min_child_samples=[20, 50, 100, 200])
+        used58 = {f"dummy-{i}" for i in range(58)}
+        new, skipped = gb.propose_expansions(self.cfg, "complexity", pool, self.base,
+                                             used58, len(self.cfg["rounds"]))
+        self.assertEqual(new, [])
+        self.assertEqual(skipped, [{"round": "complexity", "param": "num_leaves", "side": "high",
+                                    "new_configs": 4, "projected_total": 62}])
+
+    def test_simultaneous_expansions_are_budgeted_cumulatively(self):
+        # best at num_leaves=63 (high) and min_child_samples=20 (low): 4 + 3 new configs
+        pool = self.grid({"num_leaves": 63, "min_child_samples": 20},
+                         num_leaves=[15, 31, 63], min_child_samples=[20, 50, 100, 200])
+        used54 = {f"dummy-{i}" for i in range(54)}
+        new, skipped = gb.propose_expansions(self.cfg, "complexity", pool, self.base,
+                                             used54, len(self.cfg["rounds"]))
+        self.assertEqual([r["name"] for r in new], ["complexity_expand_num_leaves_high_1"])
+        self.assertEqual(skipped, [{"round": "complexity", "param": "min_child_samples",
+                                    "side": "low", "new_configs": 3, "projected_total": 61}])
+
+    def test_relative_rounds_drop_out_of_range(self):
+        cfg, base = self.cfg, self.base
+        rec = next(r for r in cfg["rounds"] if r["name"] == "n_estimators_recheck")
+        vals = [c["n_estimators"] for c in gb.round_candidates(rec, {**base, "n_estimators": 100})]
+        self.assertEqual(vals, [50, 150, 200])
+        nl = next(r for r in cfg["rounds"] if r["name"] == "num_leaves_recheck")
+        self.assertEqual([c["num_leaves"] for c in gb.round_candidates(nl, {**base, "num_leaves": 4})], [7])
+        self.assertEqual([c["num_leaves"] for c in gb.round_candidates(nl, {**base, "num_leaves": 31})],
+                         [15, 63])
+
+    def test_relative_round_rejects_current_off_ladder(self):
+        nl = next(r for r in self.cfg["rounds"] if r["name"] == "num_leaves_recheck")
+        with self.assertRaisesRegex(ValueError, "ladder"):
+            gb.round_candidates(nl, {**self.base, "num_leaves": 20})
+
+    def test_num_leaves_recheck_expands_in_ladder_steps_from_recheck_center(self):
+        pool = self.pool([({"num_leaves": 15}, 0.5), ({"num_leaves": 31}, 0.5), ({"num_leaves": 63}, 0.6)])
+        new, _ = gb.propose_expansions(self.cfg, "num_leaves_recheck", pool, self.base,
+                                       self.used30, len(self.cfg["rounds"]))
+        self.assertEqual(new[0]["name"], "num_leaves_recheck_expand_num_leaves_high_1")
+        self.assertEqual(new[0]["params"], {"num_leaves": [127]})
+        # a later pool whose best is 127 -> step 2 = +3 ladder steps from the same center = 255
+        first = {"name": new[0]["name"], "extends": "num_leaves_recheck", "expansion": new[0]["expansion"]}
+        pool = self.pool([({"num_leaves": v}, 0.6 if v == 127 else 0.5) for v in (15, 31, 63, 127)])
+        again, _ = gb.propose_expansions(self.with_rounds(first), "num_leaves_recheck", pool, self.base,
+                                         self.used30, len(self.cfg["rounds"]))
+        self.assertEqual(again[0]["params"], {"num_leaves": [255]})
+
+    def test_n_estimators_recheck_expands_in_trees_from_recheck_center(self):
+        pool = self.pool([({"n_estimators": v}, 0.6 if v == 300 else 0.5)
+                          for v in (100, 150, 200, 250, 300)])
+        new, _ = gb.propose_expansions(self.cfg, "n_estimators_recheck", pool, self.base,
+                                       self.used30, len(self.cfg["rounds"]))
+        self.assertEqual(new[0]["params"], {"n_estimators": [350]})
+
+    def test_relative_expansion_outside_ladder_is_dropped_silently(self):
+        current = {**self.base, "num_leaves": 127}
+        pool = self.pool([({"num_leaves": v}, 0.6 if v == 255 else 0.5) for v in (63, 127, 255)])
+        result = gb.propose_expansions(self.cfg, "num_leaves_recheck", pool, current,
+                                       self.used30, len(self.cfg["rounds"]))
+        self.assertEqual(result, ([], []))
 
 
 if __name__ == "__main__":

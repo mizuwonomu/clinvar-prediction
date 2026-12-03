@@ -77,15 +77,6 @@ def _check_type(key: str, value, where: str) -> None:
         raise ValueError(f"{where}: {key}={value!r} must be {expected.__name__}")
 
 
-def round_candidates(rnd: dict, current: dict) -> list[dict]:
-    """Cartesian product of the round's absolute params merged onto the current choice."""
-    if "params" not in rnd:
-        raise NotImplementedError("relative rounds are not supported yet")
-    keys = list(rnd["params"])
-    return [{**current, **dict(zip(keys, values))}
-            for values in itertools.product(*(rnd["params"][key] for key in keys))]
-
-
 def validate_config(cfg: dict) -> None:
     keys = set(cfg)
     if keys != TOP_LEVEL_KEYS:
@@ -316,3 +307,101 @@ def beats(folds: pd.DataFrame, candidate_id: str, reference_id: str, cfg: dict) 
     sel = cfg["selection"]
     return bool(cand.mean() - ref.mean() >= sel["min_gain_over_baseline"]
                 and (cand > ref).sum() >= sel["min_folds_up_vs_baseline"])
+
+
+# --------------------------------------------------------------------------
+# Rounds and the pre-declared edge rule (spec section 4.4)
+# --------------------------------------------------------------------------
+
+def _relative_values(spec: dict, center: int, steps: list) -> list[int]:
+    """Convert declared steps (ladder indices or tree offsets) into absolute values near `center`."""
+    if "ladder" in spec:
+        ladder = spec["ladder"]
+        if center not in ladder:
+            raise ValueError(f"{center} is not on the ladder {ladder}")
+        at = ladder.index(center)
+        return [ladder[at + s] for s in steps if 0 <= at + s < len(ladder)]
+    return [center + o for o in steps if center + o >= spec["minimum"]]
+
+
+def round_candidates(rnd: dict, current: dict) -> list[dict]:
+    """Candidates of a round merged onto the current choice, in declared order.
+
+    `params` rounds: Cartesian product. `relative` rounds: values around current[param]."""
+    if "params" in rnd:
+        keys = list(rnd["params"])
+        return [{**current, **dict(zip(keys, values))}
+                for values in itertools.product(*(rnd["params"][key] for key in keys))]
+    out = []
+    for key, spec in rnd["relative"].items():
+        steps = spec["steps"] if "ladder" in spec else spec["offsets"]
+        out += [{**current, key: value} for value in _relative_values(spec, current[key], steps)]
+    return out
+
+
+def group_rounds(cfg: dict, name: str) -> list[dict]:
+    """Root round `name` and every round extending it, in file order."""
+    return [r for r in cfg["rounds"] if r["name"] == name or r.get("extends") == name]
+
+
+def projected_total(cfg: dict, used_ids: set[str], from_index: int, current: dict) -> int:
+    """Configs used so far plus the new candidates of every root round from `from_index` on."""
+    seen = set(used_ids) | {config_id(current)}
+    for rnd in cfg["rounds"][from_index:]:
+        if "extends" not in rnd:
+            seen |= {config_id(c) for c in round_candidates(rnd, current)}
+    return len(used_ids) + len(seen - set(used_ids) - {config_id(current)})
+
+
+def _new_config_ids(rnd: dict, current: dict, used_ids: set[str]) -> set[str]:
+    return {config_id(c) for c in round_candidates(rnd, current)} - set(used_ids) - {config_id(current)}
+
+
+def propose_expansions(cfg: dict, group: str, pool: pd.DataFrame, current: dict,
+                       used_ids: set[str], next_index: int) -> tuple[list[dict], list[dict]]:
+    """Edge rule: new rounds when the best config of the group sits at the edge of a tried range.
+
+    `current` is the choice entering the group. Returns (new rounds, skipped-for-budget notes)."""
+    root = next(r for r in cfg["rounds"] if r["name"] == group)
+    members = group_rounds(cfg, group)
+    params = [json.loads(p) for p in pool["params"]]
+    best = params[int(np.argmax(pool["valid_ap_mean"].to_numpy()))]
+    budget = cfg["selection"]["budget"]
+    base_total = projected_total(cfg, used_ids, next_index, current)
+    accepted: set[str] = set()
+    new_rounds, skipped = [], []
+
+    for p, sides in root.get("expand", {}).items():
+        tried = {row[p] for row in params}
+        if len(tried) < 2:
+            continue
+        for side, edge in (("low", min(tried)), ("high", max(tried))):
+            if best[p] != edge or side not in sides:
+                continue
+            k = sum(1 for r in members
+                    if r.get("expansion", {}).get("param") == p and r["expansion"]["side"] == side)
+            if k >= len(sides[side]):
+                continue
+            if "relative" in root:
+                spec = root["relative"][p]
+                values = _relative_values(spec, current[p], sides[side][k])
+                if not values:
+                    continue
+                new_params = {p: values}
+            else:
+                new_params = {key: (list(sides[side][k]) if key == p else list(vals))
+                              for key, vals in root["params"].items()}
+            rnd = {"name": f"{group}_expand_{p}_{side}_{k + 1}", "extends": group,
+                   "reason": f"Quy tắc mép: tốt nhất ở mép {side} của {p} ({best[p]})",
+                   "rule": root["rule"],
+                   "expansion": {"param": p, "side": side, "step": k + 1},
+                   "params": new_params}
+            fresh = _new_config_ids(rnd, current, used_ids) - accepted
+            total = base_total + len(accepted) + len(fresh)
+            if total > budget:
+                skipped.append({"round": group, "param": p, "side": side,
+                                "new_configs": len(fresh), "projected_total": total})
+            else:
+                accepted |= fresh
+                new_rounds.append(rnd)
+    return new_rounds, skipped
