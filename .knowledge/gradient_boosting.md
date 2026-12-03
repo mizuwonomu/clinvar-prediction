@@ -71,6 +71,13 @@ Picking a tree count per configuration would make every (configuration, count) p
 
 Train has 39,003 `CLASS = 0` and 13,147 `CLASS = 1` rows (25.2%, about 1 : 2.97), the same in every `variant_fold`. `is_unbalance` multiplies the gradient and hessian of each positive row by about 2.97, which pushes leaf values towards the positive class: a leaf at the true rate of 0.25 only stops moving at 0.5, so predicted odds are inflated about 3 times. Average Precision depends only on the ranking, so it should change little, while log loss and calibration get worse, and the threshold is already set by F1 on out-of-fold predictions (contract §9). It stays as a single round so that the comparison with the tuned Random Forest (`class_weight: balanced`) is fair; no weighting is simpler.
 
+### Encoded width depends on the rows seen; budget projection is an upper bound (2026-12-03)
+
+Two facts found while implementing the CV runner differ from what the spec assumed:
+
+- **Encoded width.** The preprocessed matrix has 53 columns only when the preprocessor is fitted on all 52,150 train rows. Fitted inside a fold it can have 52 (seen in variant fold 4), because the one-hot and rare-Consequence vocabularies depend on the rows seen. Spec §4.1 states 53. This is expected behaviour of fitting inside each fold (contract §2), not a defect, so code and tests must not assume a fixed width inside a fold.
+- **Budget projection.** The edge-rule check projected the remaining root rounds around the config entering the group. Later rounds actually run around the config chosen at the end of the group, so those candidates were new and the projection undercounted: a synthetic trace of the real config reached 62 configurations. The projection is now a conservative upper bound (remaining root rounds counted in full, minus the current config only where it lies in a grid, nothing subtracted for configs already used), and the CV runner stops before fitting any round that would push the logged variant configurations past 60. The cost is that an expansion can be skipped for budget when the real total would have fit; the skipped-expansion file records it.
+
 ## Considered alternatives
 
 | Alternative | Outcome and reason |
@@ -98,3 +105,4 @@ Train has 39,003 `CLASS = 0` and 13,147 `CLASS = 1` rows (25.2%, about 1 : 2.97)
 | Question | Who decides |
 |---|---|
 | Approval of `docs/specs/gradient_boosting_spec.md`, including the calls listed at its end | Sơn |
+| In two-parameter rounds an expansion of one axis is crossed only with the root round's declared values of the other axis, so after `num_leaves` expands to 127 the `min_child_samples` expansion does not test (127, 10). Crossing with all values tried so far would cost about one extra configuration per step. Keep as is, or cross with all tried values? | Sơn |
