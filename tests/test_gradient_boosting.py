@@ -1,6 +1,8 @@
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 from src import gradient_boosting as gb
 
 FIXTURE = Path(__file__).parent / "fixtures" / "gradient_boosting_test.yaml"
@@ -33,6 +35,59 @@ class ConfigTests(unittest.TestCase):
             gb.config_id(cfg["baseline"]),
             "preprocessing=A,n_estimators=200,num_leaves=31,min_child_samples=20,"
             "subsample=1.0,colsample_bytree=1.0,reg_lambda=0.0,is_unbalance=false")
+
+
+class PipelineTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.X_full, cls.y_full, cls.folds_full = gb.load_train()
+        cls.X = cls.X_full.sample(2000, random_state=42)
+        cls.y = cls.y_full.loc[cls.X.index]
+        cls.folds = cls.folds_full.loc[cls.X.index]
+
+    def test_load_train_aligns(self):
+        self.assertEqual(len(self.X_full), 52150)
+        self.assertTrue(self.X_full.index.equals(self.y_full.index))
+        self.assertEqual(self.y_full.name, "CLASS")
+        self.assertEqual(self.y_full.dtype.kind, "i")
+        self.assertEqual(self.folds_full.variant_fold.value_counts().tolist(), [10430] * 5)
+
+    def test_preprocessor_a_median_is_fold_train_median(self):
+        tr = (self.folds.variant_fold != 1).to_numpy()
+        pre = gb.build_preprocessor("A").fit(self.X[tr], self.y[tr])
+        numeric_tf = pre.named_steps["columns"].named_transformers_["numeric"]
+        stats = numeric_tf.named_steps["impute"].statistics_
+        numeric = list(pre.named_steps["columns"].transformers[0][2])
+        train_median = self.X.loc[tr, numeric].median().to_numpy()
+        full_median = self.X[numeric].median().to_numpy()
+        np.testing.assert_allclose(stats, train_median)
+        differs = np.flatnonzero(~np.isclose(train_median, full_median))
+        self.assertGreater(len(differs), 0)
+        column = differs[0]
+        self.assertNotAlmostEqual(stats[column], full_median[column])
+
+    def test_preprocessor_b_keeps_nan(self):
+        Xa = gb.build_preprocessor("A").fit_transform(self.X, self.y)
+        Xb = gb.build_preprocessor("B").fit_transform(self.X, self.y)
+        self.assertFalse(np.isnan(Xa).any())
+        self.assertTrue(np.isnan(Xb).any())
+        self.assertEqual(Xa.shape, Xb.shape)
+        self.assertEqual(Xb.dtype, np.float64)
+
+    def test_preprocessor_has_53_columns_on_full_train(self):
+        # the one-hot / rare-term vocabulary depends on the rows seen, so use all train rows
+        encoded = gb.build_preprocessor("A").fit_transform(self.X_full, self.y_full)
+        self.assertEqual(encoded.shape, (52150, 53))
+
+    def test_build_pipeline_passes_tuned_params(self):
+        cfg = gb.load_config()
+        params = {**cfg["baseline"], "preprocessing": "B", "num_leaves": 7}
+        model = gb.build_pipeline(cfg, params, 33)["model"]
+        self.assertEqual((model.n_estimators, model.num_leaves, model.random_state), (33, 7, 42))
+
+    def test_unknown_preprocessing_kind_rejected(self):
+        with self.assertRaisesRegex(ValueError, "preprocessing"):
+            gb.build_preprocessor("C")
 
 
 if __name__ == "__main__":

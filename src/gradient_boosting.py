@@ -4,9 +4,18 @@ from __future__ import annotations
 import itertools
 from pathlib import Path
 
+import joblib
+import numpy as np
+import pandas as pd
 import yaml
+from lightgbm import LGBMClassifier
+from scipy import sparse
+from sklearn.base import clone
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import FunctionTransformer
 
-from src.paths import CONFIGS
+from src.paths import CONFIGS, FEATURE_RETAINED
+from study_retained import read_model_inputs  # also provides RareConsequence for unpickling
 
 # --------------------------------------------------------------------------
 # Config
@@ -117,3 +126,56 @@ def validate_config(cfg: dict) -> None:
         missing = [key for key in FINAL_KEYS if key not in final]
         if missing:
             raise ValueError(f"final is missing keys {missing}")
+
+
+# --------------------------------------------------------------------------
+# Data and pipeline
+# --------------------------------------------------------------------------
+
+N_TRAIN = 52150
+FOLD_SIZE = 10430
+
+
+def load_train(feature_dir: Path = FEATURE_RETAINED) -> tuple[pd.DataFrame, pd.Series, pd.DataFrame]:
+    """Train inputs, labels and fold ids, all indexed by source_row and verified to align."""
+    feature_dir = Path(feature_dir)
+    X = read_model_inputs(feature_dir, "RandomForest", "train")
+    y = pd.read_csv(feature_dir / "y_train.csv", index_col="source_row")["CLASS"].astype(int)
+    folds = pd.read_csv(feature_dir / "fold_assignments.csv", index_col="source_row",
+                        usecols=["source_row", "variant_fold", "gene_fold"])
+    try:
+        pd.testing.assert_index_equal(X.index, y.index)
+        pd.testing.assert_index_equal(X.index, folds.index)
+    except AssertionError as error:
+        raise ValueError(f"train files do not align on source_row: {error}") from error
+    if len(X) != N_TRAIN:
+        raise ValueError(f"expected {N_TRAIN} train rows, got {len(X)}")
+    if set(folds.variant_fold) != {1, 2, 3, 4, 5}:
+        raise ValueError("variant_fold must take values 1..5")
+    if not (folds.variant_fold.value_counts() == FOLD_SIZE).all():
+        raise ValueError(f"each variant_fold must have {FOLD_SIZE} rows")
+    return X, y, folds
+
+
+def to_dense(X) -> np.ndarray:
+    """Densify a (possibly sparse) matrix as float64, keeping NaN."""
+    if sparse.issparse(X):
+        X = X.toarray()
+    return np.asarray(X, dtype=np.float64)
+
+
+def build_preprocessor(kind: str) -> Pipeline:
+    """Unfitted clone of the RF preprocessor; B skips numeric median imputation."""
+    if kind not in ("A", "B"):
+        raise ValueError(f"preprocessing must be 'A' or 'B', got {kind!r}")
+    pre = clone(joblib.load(FEATURE_RETAINED / "RandomForest" / "preprocessor.joblib"))
+    if kind == "B":
+        pre.set_params(columns__numeric__impute="passthrough")
+    return Pipeline([*pre.steps, ("dense", FunctionTransformer(to_dense))])
+
+
+def build_pipeline(cfg: dict, params: dict, n_trees: int) -> Pipeline:
+    validate_params(cfg["fixed"], params)
+    tuned = {k: params[k] for k in TUNED_KEYS if k not in ("preprocessing", "n_estimators")}
+    model = LGBMClassifier(**cfg["fixed"], **tuned, n_estimators=n_trees)
+    return Pipeline([("preprocess", build_preprocessor(params["preprocessing"])), ("model", model)])
