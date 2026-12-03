@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import itertools
+import time
 from pathlib import Path
 
 import joblib
@@ -11,6 +12,7 @@ import yaml
 from lightgbm import LGBMClassifier
 from scipy import sparse
 from sklearn.base import clone
+from sklearn.metrics import average_precision_score, log_loss, roc_auc_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer
 
@@ -179,3 +181,57 @@ def build_pipeline(cfg: dict, params: dict, n_trees: int) -> Pipeline:
     tuned = {k: params[k] for k in TUNED_KEYS if k not in ("preprocessing", "n_estimators")}
     model = LGBMClassifier(**cfg["fixed"], **tuned, n_estimators=n_trees)
     return Pipeline([("preprocess", build_preprocessor(params["preprocessing"])), ("model", model)])
+
+
+# --------------------------------------------------------------------------
+# Tree-count scoring
+# --------------------------------------------------------------------------
+
+def curve_max_for(cfg: dict, candidates: list[dict]) -> int:
+    """Largest tree count any listed round or candidate needs; report_only is excluded."""
+    counts = [c["n_estimators"] for c in candidates]
+    for rnd in cfg["rounds"]:
+        if rnd["name"] == "n_estimators" or rnd.get("extends") == "n_estimators":
+            counts += rnd["params"]["n_estimators"]
+    return max(counts)
+
+
+def curve_points(curve_max: int, step: int) -> list[int]:
+    """step, 2*step, ... up to curve_max, always ending at curve_max."""
+    points = list(range(step, curve_max + 1, step))
+    if not points or points[-1] != curve_max:
+        points.append(curve_max)
+    return points
+
+
+def fit_fold(cfg: dict, params: dict, X_tr, y_tr, X_va, y_va,
+             curve_max: int, step: int, score_at: list[int]) -> dict:
+    """Fit once with curve_max trees, then score every curve point and every score_at count."""
+    too_big = [k for k in score_at if k > curve_max]
+    if too_big:
+        raise ValueError(f"score_at {too_big} exceeds curve_max={curve_max}")
+    pipe = build_pipeline(cfg, params, curve_max)
+    start = time.perf_counter()
+    pipe.fit(X_tr, y_tr)
+    fit_seconds = time.perf_counter() - start
+    Xt_tr = pipe["preprocess"].transform(X_tr)
+    Xt_va = pipe["preprocess"].transform(X_va)
+    model = pipe["model"]
+    y_tr, y_va = np.asarray(y_tr), np.asarray(y_va)
+
+    def proba(Xt, k):
+        return model.predict_proba(Xt, num_iteration=k)[:, 1]
+
+    curve = [{"n_trees": k,
+              "train_ap": average_precision_score(y_tr, proba(Xt_tr, k)),
+              "valid_ap": average_precision_score(y_va, proba(Xt_va, k))}
+             for k in curve_points(curve_max, step)]
+    scores = {}
+    for k in score_at:
+        p_tr, p_va = proba(Xt_tr, k), proba(Xt_va, k)
+        scores[k] = {"train_ap": average_precision_score(y_tr, p_tr),
+                     "valid_ap": average_precision_score(y_va, p_va),
+                     "valid_logloss": log_loss(y_va, p_va),
+                     "valid_roc_auc": roc_auc_score(y_va, p_va),
+                     "valid_proba": p_va}
+    return {"fit_seconds": fit_seconds, "curve": curve, "scores": scores}

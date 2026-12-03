@@ -2,6 +2,8 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+from lightgbm import LGBMClassifier
+from sklearn.datasets import make_classification
 
 from src import gradient_boosting as gb
 
@@ -88,6 +90,40 @@ class PipelineTests(unittest.TestCase):
     def test_unknown_preprocessing_kind_rejected(self):
         with self.assertRaisesRegex(ValueError, "preprocessing"):
             gb.build_preprocessor("C")
+
+
+class TreeScoringTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = gb.load_config()
+
+    def test_num_iteration_matches_short_fit(self):
+        X, y = make_classification(n_samples=600, n_features=8, random_state=42)
+        fixed = {**self.cfg["fixed"], "subsample_freq": 1}
+        long = LGBMClassifier(**fixed, n_estimators=100, subsample=0.7).fit(X, y)
+        short = LGBMClassifier(**fixed, n_estimators=40, subsample=0.7).fit(X, y)
+        np.testing.assert_allclose(long.predict_proba(X, num_iteration=40), short.predict_proba(X),
+                                   rtol=0, atol=1e-12)
+
+    def test_curve_max_covers_requested_trees(self):
+        cand = [{**self.cfg["baseline"], "n_estimators": 1100}]
+        self.assertEqual(gb.curve_max_for(self.cfg, cand), 1100)
+        self.assertEqual(gb.curve_points(1100, 50)[-1], 1100)
+        self.assertEqual(len(gb.curve_points(100, 50)), 2)
+
+    def test_fit_fold_scores_curve_and_requested_points(self):
+        X_full, y_full = gb.load_train()[:2]
+        X = X_full.sample(600, random_state=42)
+        y = y_full.loc[X.index]
+        tr, va = np.arange(600) < 450, np.arange(600) >= 450
+        out = gb.fit_fold(self.cfg, self.cfg["baseline"], X[tr], y[tr], X[va], y[va],
+                          curve_max=100, step=50, score_at=[30, 100])
+        self.assertEqual([row["n_trees"] for row in out["curve"]], [50, 100])
+        self.assertEqual(sorted(out["scores"]), [30, 100])
+        self.assertEqual(out["scores"][100]["valid_ap"], out["curve"][1]["valid_ap"])
+        self.assertEqual(out["scores"][30]["valid_proba"].shape, (150,))
+        with self.assertRaisesRegex(ValueError, "curve_max"):
+            gb.fit_fold(self.cfg, self.cfg["baseline"], X[tr], y[tr], X[va], y[va],
+                        curve_max=100, step=50, score_at=[101])
 
 
 if __name__ == "__main__":
