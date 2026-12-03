@@ -1,5 +1,6 @@
 model: LGBMClassifier
 input_set: RandomForest
+data: {n_train: 52150, n_test: 13038, n_folds: 5, fold_size: 10430}
 preprocessing: A
 fixed: {objective: binary, learning_rate: 0.05, max_depth: -1, subsample_freq: 1, random_state: 42, deterministic: true, force_row_wise: true, n_jobs: 2, verbose: -1}
 baseline: {preprocessing: A, n_estimators: 100, num_leaves: 31, min_child_samples: 20, subsample: 1.0, colsample_bytree: 1.0, reg_lambda: 0.0, is_unbalance: false}

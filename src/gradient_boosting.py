@@ -41,8 +41,9 @@ CURVE_COLUMNS = ["config_id", "scheme", "fold", "n_trees", "train_ap", "valid_ap
 PARAM_TYPES = {"preprocessing": str, "n_estimators": int, "num_leaves": int,
                "min_child_samples": int, "subsample": float, "colsample_bytree": float,
                "reg_lambda": float, "is_unbalance": bool}
-TOP_LEVEL_KEYS = {"model", "input_set", "preprocessing", "fixed", "baseline", "rounds",
+TOP_LEVEL_KEYS = {"model", "input_set", "data", "preprocessing", "fixed", "baseline", "rounds",
                   "simplicity_order", "selection", "report_only", "final"}
+DATA_KEYS = {"n_train", "n_test", "n_folds", "fold_size"}
 FINAL_KEYS = ("config_id", "params", "threshold", "cv_ap", "cv_ap_se")
 
 
@@ -92,6 +93,14 @@ def validate_config(cfg: dict) -> None:
         raise ValueError(f"model must be LGBMClassifier, got {cfg['model']!r}")
     if cfg["input_set"] != "RandomForest":
         raise ValueError(f"input_set must be RandomForest, got {cfg['input_set']!r}")
+    data = cfg["data"]
+    if not isinstance(data, dict) or set(data) != DATA_KEYS:
+        raise ValueError(f"data must define exactly {sorted(DATA_KEYS)}")
+    for key, value in data.items():
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"data.{key}={value!r} must be a positive int")
+    if data["n_train"] != data["n_folds"] * data["fold_size"]:
+        raise ValueError("data.n_train must equal data.n_folds * data.fold_size")
     if cfg["fixed"].get("random_state") != 42:
         raise ValueError("fixed.random_state must be 42")
 
@@ -134,14 +143,10 @@ def validate_config(cfg: dict) -> None:
 # Data and pipeline
 # --------------------------------------------------------------------------
 
-N_TRAIN = 52150
-FOLD_SIZE = 10430
-
-
-def load_train(feature_dir: Path = FEATURE_RETAINED) -> tuple[pd.DataFrame, pd.Series, pd.DataFrame]:
+def load_train(cfg: dict, feature_dir: Path = FEATURE_RETAINED) -> tuple[pd.DataFrame, pd.Series, pd.DataFrame]:
     """Train inputs, labels and fold ids, all indexed by source_row and verified to align."""
-    feature_dir = Path(feature_dir)
-    X = read_model_inputs(feature_dir, "RandomForest", "train")
+    feature_dir, data = Path(feature_dir), cfg["data"]
+    X = read_model_inputs(feature_dir, cfg["input_set"], "train")
     y = pd.read_csv(feature_dir / "y_train.csv", index_col="source_row")["CLASS"].astype(int)
     folds = pd.read_csv(feature_dir / "fold_assignments.csv", index_col="source_row",
                         usecols=["source_row", "variant_fold", "gene_fold"])
@@ -150,12 +155,12 @@ def load_train(feature_dir: Path = FEATURE_RETAINED) -> tuple[pd.DataFrame, pd.S
         pd.testing.assert_index_equal(X.index, folds.index)
     except AssertionError as error:
         raise ValueError(f"train files do not align on source_row: {error}") from error
-    if len(X) != N_TRAIN:
-        raise ValueError(f"expected {N_TRAIN} train rows, got {len(X)}")
-    if set(folds.variant_fold) != {1, 2, 3, 4, 5}:
-        raise ValueError("variant_fold must take values 1..5")
-    if not (folds.variant_fold.value_counts() == FOLD_SIZE).all():
-        raise ValueError(f"each variant_fold must have {FOLD_SIZE} rows")
+    if len(X) != data["n_train"]:
+        raise ValueError(f"expected {data['n_train']} train rows, got {len(X)}")
+    if set(folds.variant_fold) != set(range(1, data["n_folds"] + 1)):
+        raise ValueError(f"variant_fold must take values 1..{data['n_folds']}")
+    if not (folds.variant_fold.value_counts() == data["fold_size"]).all():
+        raise ValueError(f"each variant_fold must have {data['fold_size']} rows")
     return X, y, folds
 
 
@@ -166,11 +171,11 @@ def to_dense(X) -> np.ndarray:
     return np.asarray(X, dtype=np.float64)
 
 
-def build_preprocessor(kind: str) -> Pipeline:
+def build_preprocessor(kind: str, input_set: str) -> Pipeline:
     """Unfitted clone of the RF preprocessor; B skips numeric median imputation."""
     if kind not in ("A", "B"):
         raise ValueError(f"preprocessing must be 'A' or 'B', got {kind!r}")
-    pre = clone(joblib.load(FEATURE_RETAINED / "RandomForest" / "preprocessor.joblib"))
+    pre = clone(joblib.load(FEATURE_RETAINED / input_set / "preprocessor.joblib"))
     if kind == "B":
         pre.set_params(columns__numeric__impute="passthrough")
     return Pipeline([*pre.steps, ("dense", FunctionTransformer(to_dense))])
@@ -180,7 +185,7 @@ def build_pipeline(cfg: dict, params: dict, n_trees: int) -> Pipeline:
     validate_params(cfg["fixed"], params)
     tuned = {k: params[k] for k in TUNED_KEYS if k not in ("preprocessing", "n_estimators")}
     model = LGBMClassifier(**cfg["fixed"], **tuned, n_estimators=n_trees)
-    return Pipeline([("preprocess", build_preprocessor(params["preprocessing"])), ("model", model)])
+    return Pipeline([("preprocess", build_preprocessor(params["preprocessing"], cfg["input_set"])), ("model", model)])
 
 
 # --------------------------------------------------------------------------
@@ -624,7 +629,6 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
 TEST_METRIC_COLUMNS = ["model", "config_id", "params", "threshold", "n_test", "accuracy", "precision",
                        "recall", "f1", "ap", "roc_auc", "log_loss", "tn", "fp", "fn", "tp",
                        "git_commit", "seed"]
-N_TEST = 13038
 
 
 def _config_is_uncommitted(path: Path) -> bool:
@@ -710,20 +714,21 @@ def final_fit_and_test(cfg: dict, config_path: Path, output_dir: Path, checkpoin
         raise FileExistsError(f"{metrics_path} exists: the test set is used only once")
 
     final = cfg["final"]
-    X, y, _ = load_train(feature_dir)
+    X, y, _ = load_train(cfg, feature_dir)
     model = build_pipeline(cfg, final["params"], final["params"]["n_estimators"]).fit(X, y)
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     joblib.dump(model, checkpoint_dir / "lightgbm_model.joblib", compress=3)
 
     # First and only read of the test inputs and labels: threshold and model are already frozen.
-    X_test = read_model_inputs(Path(feature_dir), "RandomForest", "test")
+    X_test = read_model_inputs(Path(feature_dir), cfg["input_set"], "test")
     y_test = pd.read_csv(Path(feature_dir) / "y_test.csv", index_col="source_row")["CLASS"].astype(int)
     try:
         pd.testing.assert_index_equal(X_test.index, y_test.index)
     except AssertionError as error:
         raise ValueError(f"test files do not align on source_row: {error}") from error
-    if len(X_test) != N_TEST:
-        raise ValueError(f"expected {N_TEST} test rows, got {len(X_test)}")
+    n_test = cfg["data"]["n_test"]
+    if len(X_test) != n_test:
+        raise ValueError(f"expected {n_test} test rows, got {len(X_test)}")
 
     proba = model.predict_proba(X_test)[:, 1]
     pred = (proba >= final["threshold"]).astype(int)
@@ -791,7 +796,7 @@ CHECKPOINT_DIR = ROOT / "checkpoints" / "gradient_boosting"
 
 def _freeze_command(config_path: Path, output_dir: Path) -> None:
     cfg = load_config(config_path)
-    X, y, folds = load_train()
+    X, y, folds = load_train(cfg)
     outcome = run_cv(cfg, config_path, X, y, folds, output_dir)
     if outcome.status != "done":
         sys.exit(f"cv is not finished (status {outcome.status}): commit new rounds and rerun cv first")
@@ -829,12 +834,12 @@ def main(argv=None) -> None:
         return
     cfg = load_config(config_path)
     if args.command == "report":
-        X, y, folds = load_train()
+        X, y, folds = load_train(cfg)
         run_report_only(cfg, config_path, X, y, folds, args.output_dir)
     elif args.command == "test":
         print(final_fit_and_test(cfg, config_path, args.output_dir, CHECKPOINT_DIR))
     else:
-        X, y, folds = load_train()
+        X, y, folds = load_train(cfg)
         outcome = run_cv(cfg, config_path, X, y, folds, args.output_dir)
         print(outcome)
         if outcome.status == "needs_commit":

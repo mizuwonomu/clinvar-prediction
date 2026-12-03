@@ -37,6 +37,12 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reg_lambda"):
             gb.validate_config(cfg)
 
+    def test_rejects_data_sizes_that_do_not_multiply(self):
+        cfg = gb.load_config(FIXTURE)
+        cfg["data"]["fold_size"] += 1
+        with self.assertRaisesRegex(ValueError, "data"):
+            gb.validate_config(cfg)
+
     def test_rejects_unknown_round_rule(self):
         cfg = gb.load_config(FIXTURE)
         cfg["rounds"][1]["rule"] = "best_mean"
@@ -54,7 +60,8 @@ class ConfigTests(unittest.TestCase):
 class PipelineTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.X_full, cls.y_full, cls.folds_full = gb.load_train()
+        cls.cfg = gb.load_config()
+        cls.X_full, cls.y_full, cls.folds_full = gb.load_train(cls.cfg)
         cls.X = cls.X_full.sample(2000, random_state=42)
         cls.y = cls.y_full.loc[cls.X.index]
         cls.folds = cls.folds_full.loc[cls.X.index]
@@ -68,7 +75,7 @@ class PipelineTests(unittest.TestCase):
 
     def test_preprocessor_a_median_is_fold_train_median(self):
         tr = (self.folds.variant_fold != 1).to_numpy()
-        pre = gb.build_preprocessor("A").fit(self.X[tr], self.y[tr])
+        pre = gb.build_preprocessor("A", self.cfg["input_set"]).fit(self.X[tr], self.y[tr])
         numeric_tf = pre.named_steps["columns"].named_transformers_["numeric"]
         stats = numeric_tf.named_steps["impute"].statistics_
         numeric = list(pre.named_steps["columns"].transformers[0][2])
@@ -81,8 +88,8 @@ class PipelineTests(unittest.TestCase):
         self.assertNotAlmostEqual(stats[column], full_median[column])
 
     def test_preprocessor_b_keeps_nan(self):
-        Xa = gb.build_preprocessor("A").fit_transform(self.X, self.y)
-        Xb = gb.build_preprocessor("B").fit_transform(self.X, self.y)
+        Xa = gb.build_preprocessor("A", self.cfg["input_set"]).fit_transform(self.X, self.y)
+        Xb = gb.build_preprocessor("B", self.cfg["input_set"]).fit_transform(self.X, self.y)
         self.assertFalse(np.isnan(Xa).any())
         self.assertTrue(np.isnan(Xb).any())
         self.assertEqual(Xa.shape, Xb.shape)
@@ -90,7 +97,7 @@ class PipelineTests(unittest.TestCase):
 
     def test_preprocessor_has_53_columns_on_full_train(self):
         # the one-hot / rare-term vocabulary depends on the rows seen, so use all train rows
-        encoded = gb.build_preprocessor("A").fit_transform(self.X_full, self.y_full)
+        encoded = gb.build_preprocessor("A", self.cfg["input_set"]).fit_transform(self.X_full, self.y_full)
         self.assertEqual(encoded.shape, (52150, 53))
 
     def test_build_pipeline_passes_tuned_params(self):
@@ -101,7 +108,7 @@ class PipelineTests(unittest.TestCase):
 
     def test_unknown_preprocessing_kind_rejected(self):
         with self.assertRaisesRegex(ValueError, "preprocessing"):
-            gb.build_preprocessor("C")
+            gb.build_preprocessor("C", self.cfg["input_set"])
 
 
 class TreeScoringTests(unittest.TestCase):
@@ -123,7 +130,7 @@ class TreeScoringTests(unittest.TestCase):
         self.assertEqual(len(gb.curve_points(100, 50)), 2)
 
     def test_fit_fold_scores_curve_and_requested_points(self):
-        X_full, y_full = gb.load_train()[:2]
+        X_full, y_full = gb.load_train(self.cfg)[:2]
         X = X_full.sample(600, random_state=42)
         y = y_full.loc[X.index]
         tr, va = np.arange(600) < 450, np.arange(600) >= 450
@@ -463,7 +470,7 @@ class FinalStageTests(unittest.TestCase):
             gb.run_report_only(self.cfg, self.config_path, None, None, None, self.tmp)
 
     def test_report_only_curve_covers_frozen_tree_count(self):
-        X, y, folds = gb.load_train()
+        X, y, folds = gb.load_train(self.cfg)
         X = X.sample(300, random_state=42)
         y, folds = y.loc[X.index], folds.loc[X.index].copy()
         folds["variant_fold"] = folds["variant_fold"] % 2 + 1
@@ -533,7 +540,7 @@ class SmokeTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        X, y, folds = gb.load_train()
+        X, y, folds = gb.load_train(gb.load_config(FIXTURE))
         cls.X = X.sample(2000, random_state=42)
         cls.y = y.loc[cls.X.index]
         cls.folds = folds.loc[cls.X.index].copy()
