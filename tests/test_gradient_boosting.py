@@ -1,7 +1,10 @@
 import itertools
 import json
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -384,6 +387,106 @@ class EdgeRuleTests(unittest.TestCase):
         result = gb.propose_expansions(self.cfg, "num_leaves_recheck", pool, current,
                                        self.used30, len(self.cfg["rounds"]))
         self.assertEqual(result, ([], []))
+
+
+class SmokeTests(unittest.TestCase):
+    """End-to-end CV on 2,000 train rows with two folds and the small fixture config."""
+
+    @classmethod
+    def setUpClass(cls):
+        X, y, folds = gb.load_train()
+        cls.X = X.sample(2000, random_state=42)
+        cls.y = y.loc[cls.X.index]
+        cls.folds = folds.loc[cls.X.index].copy()
+        for column in ("variant_fold", "gene_fold"):
+            cls.folds[column] = (cls.folds[column] % 2) + 1
+        cls._shared = tempfile.TemporaryDirectory()
+        cls.shared = Path(cls._shared.name)
+        cls.shared_out = cls.run_fixture(cls.shared)
+        cls.shared_folds = pd.read_csv(cls.shared / "out" / "cv_folds.csv")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._shared.cleanup()
+
+    @classmethod
+    def run_fixture(cls, tmp):
+        config_path = Path(tmp) / "config.yaml"
+        shutil.copy(FIXTURE, config_path)
+        cfg = gb.load_config(config_path)
+        return gb.run_cv(cfg, config_path, cls.X, cls.y, cls.folds, Path(tmp) / "out")
+
+    @staticmethod
+    def cfg_baseline():
+        return gb.load_config(FIXTURE)["baseline"]
+
+    def test_smoke_cv_outputs(self):
+        out, tmp = self.shared_out, self.shared / "out"
+        self.assertEqual(out.status, "done")
+        folds = self.shared_folds
+        self.assertEqual(folds.columns.tolist(), gb.FOLD_COLUMNS)
+        v = folds[folds.scheme == "variant"]
+        self.assertEqual(len(v), 6 * 2)  # 2 (trees) + 1 (B) + 3 (new complexity) configs x 2 folds
+        self.assertFalse(v[["train_ap", "valid_ap", "gap", "valid_logloss", "valid_roc_auc"]]
+                         .isna().any().any())
+        g = folds[folds.scheme == "gene"]
+        self.assertEqual(set(g.config_id), {out.baseline_id, out.selected_id})
+        self.assertEqual(set(g["round"]), {"gene_diagnostic"})
+        curves = pd.read_csv(tmp / "tree_curves.csv")
+        self.assertTrue((curves[curves.scheme == "variant"].groupby(["config_id", "fold"]).size() == 2).all())
+        self.assertTrue((pd.read_csv(tmp / "cv_summary.csv").groupby(["config_id", "scheme"]).size() == 1).all())
+
+    def test_current_choice_in_pool_not_rerun(self):
+        # the (31 leaves, min_child 20) config entering `complexity` is logged once, under the
+        # earlier round that fitted it, yet it is still one of the pool rows complexity selects from
+        current_id = gb.config_id({**self.cfg_baseline(), "n_estimators": 50})
+        v = self.shared_folds[self.shared_folds.scheme == "variant"]
+        rows = v[v.config_id == current_id]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows["round"].iloc[0], "n_estimators")
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(gb, "select_tolerance", wraps=gb.select_tolerance) as spy:
+            self.run_fixture(tmp)
+        pools = [call.args[0] for call in spy.call_args_list
+                 if call.args[1] == ["num_leaves", "min_child_samples"]]
+        self.assertEqual(len(pools), 1)
+        self.assertEqual(len(pools[0]), 4)  # 3 new complexity configs + current
+        self.assertIn(current_id, set(pools[0]["config_id"]))
+
+    def test_resume_skips_logged_configs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_fixture(tmp)
+            first = pd.read_csv(Path(tmp) / "out" / "cv_folds.csv")
+            self.run_fixture(tmp)
+            second = pd.read_csv(Path(tmp) / "out" / "cv_folds.csv")
+        pd.testing.assert_frame_equal(first, second)
+
+    def test_rerun_is_reproducible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_fixture(tmp)
+            other = pd.read_csv(Path(tmp) / "out" / "cv_folds.csv")
+        pd.testing.assert_frame_equal(self.shared_folds.drop(columns="fit_seconds"),
+                                      other.drop(columns="fit_seconds"))
+
+    def test_needs_commit_inserts_expansion_round(self):
+        expansion = {"name": "complexity_expand_num_leaves_high_1", "extends": "complexity",
+                     "reason": "test", "rule": "tolerance",
+                     "expansion": {"param": "num_leaves", "side": "high", "step": 1},
+                     "params": {"num_leaves": [63], "min_child_samples": [20, 50]}}
+
+        def propose(cfg, group, *args):
+            return ([expansion], []) if group == "complexity" else ([], [])
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(gb, "propose_expansions", side_effect=propose):
+            out = self.run_fixture(tmp)
+            saved = gb.load_config(Path(tmp) / "config.yaml")
+            folds = pd.read_csv(Path(tmp) / "out" / "cv_folds.csv")
+        self.assertEqual((out.status, out.new_rounds), ("needs_commit", [expansion["name"]]))
+        self.assertEqual([r["name"] for r in saved["rounds"]],
+                         ["n_estimators", "preprocessing", "complexity", expansion["name"]])
+        self.assertEqual(len(folds), 6 * 2)
+        self.assertEqual(set(folds["round"]), {"n_estimators", "preprocessing", "complexity"})
 
 
 if __name__ == "__main__":

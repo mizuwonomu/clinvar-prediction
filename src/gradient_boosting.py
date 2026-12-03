@@ -1,9 +1,13 @@
 """LightGBM model family: config, data/pipeline, scoring, selection, CV runner."""
 from __future__ import annotations
 
+import argparse
 import itertools
 import json
+import subprocess
+import sys
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import joblib
@@ -17,7 +21,7 @@ from sklearn.metrics import average_precision_score, log_loss, roc_auc_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer
 
-from src.paths import CONFIGS, FEATURE_RETAINED
+from src.paths import CONFIGS, FEATURE_RETAINED, RESULTS, ROOT
 from study_retained import read_model_inputs  # also provides RareConsequence for unpickling
 
 # --------------------------------------------------------------------------
@@ -405,3 +409,218 @@ def propose_expansions(cfg: dict, group: str, pool: pd.DataFrame, current: dict,
                 accepted |= fresh
                 new_rounds.append(rnd)
     return new_rounds, skipped
+
+
+# --------------------------------------------------------------------------
+# CV runner (spec sections 4.3 and 4.5)
+# --------------------------------------------------------------------------
+
+SKIPPED_COLUMNS = ["round", "param", "side", "new_configs", "projected_total"]
+GENE_ROUND = "gene_diagnostic"
+
+
+@dataclass
+class CvOutcome:
+    status: str  # "done" | "needs_commit"
+    selected_id: str | None
+    selected_params: dict | None
+    baseline_id: str
+    new_rounds: list[str] = field(default_factory=list)
+    skipped: list[dict] = field(default_factory=list)
+
+
+def git_commit() -> str:
+    try:
+        done = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
+                              text=True, check=True)
+        return done.stdout.strip() or "unknown"
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def evaluate(cfg: dict, candidates: list[tuple[str, dict, str]], X, y, fold_col: pd.Series,
+             scheme: str, commit: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Score (config_id, params, round) candidates; one fit per (group without n_estimators) x fold."""
+    root = next(r for r in cfg["rounds"] if r["name"] == "n_estimators")
+    step = root["curve_step"]
+    curve_max = curve_max_for(cfg, [params for _, params, _ in candidates])
+    groups: dict[str, list[tuple[str, dict, str]]] = {}
+    for item in candidates:
+        key = json.dumps({k: v for k, v in item[1].items() if k != "n_estimators"}, sort_keys=True)
+        groups.setdefault(key, []).append(item)
+
+    fold_rows, curve_rows = [], []
+    fold_values = fold_col.to_numpy()
+    for members in groups.values():
+        counts = [params["n_estimators"] for _, params, _ in members]
+        for fold in sorted(np.unique(fold_values)):
+            valid = fold_values == fold
+            out = fit_fold(cfg, members[0][1], X[~valid], y[~valid], X[valid], y[valid],
+                           curve_max, step, counts)
+            y_valid = np.asarray(y[valid])
+            for cid, params, rnd in members:
+                k = params["n_estimators"]
+                score = out["scores"][k]
+                logged = {**cfg["fixed"], **{key: params[key] for key in TUNED_KEYS}}
+                fold_rows.append({
+                    "model": MODEL_LABEL, "config_id": cid, "params": json.dumps(logged, sort_keys=True),
+                    "round": rnd, "scheme": scheme, "fold": int(fold), "n_train": int((~valid).sum()),
+                    "n_valid": int(valid.sum()), "positive_valid": int(y_valid.sum()),
+                    "train_ap": score["train_ap"], "valid_ap": score["valid_ap"],
+                    "gap": score["train_ap"] - score["valid_ap"],
+                    "valid_logloss": score["valid_logloss"], "valid_roc_auc": score["valid_roc_auc"],
+                    "n_iter": k, "converged": np.nan, "max_abs_coef": np.nan, "oob_ap": np.nan,
+                    "fit_seconds": out["fit_seconds"], "git_commit": commit,
+                    "seed": cfg["fixed"]["random_state"]})
+                curve_rows += [{"config_id": cid, "scheme": scheme, "fold": int(fold), **point}
+                               for point in out["curve"]]
+    return (pd.DataFrame(fold_rows, columns=FOLD_COLUMNS), pd.DataFrame(curve_rows, columns=CURVE_COLUMNS))
+
+
+def _read_log(path: Path, columns: list[str]) -> pd.DataFrame:
+    return pd.read_csv(path) if path.exists() else pd.DataFrame(columns=columns)
+
+
+def _append(frame: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
+    if new.empty:
+        return frame
+    return new.reset_index(drop=True) if frame.empty else pd.concat([frame, new], ignore_index=True)
+
+
+def _write_skipped(path: Path, notes: list[dict]) -> None:
+    if not notes:
+        return
+    new = pd.DataFrame(notes, columns=SKIPPED_COLUMNS)
+    old = pd.read_csv(path) if path.exists() else pd.DataFrame(columns=SKIPPED_COLUMNS)
+    seen = {tuple(row) for row in old.itertuples(index=False, name=None)}
+    fresh = new[[tuple(row) not in seen for row in new.itertuples(index=False, name=None)]]
+    if not fresh.empty or not path.exists():
+        _append(old, fresh).to_csv(path, index=False)
+
+
+def _next_root_index(cfg: dict, group: str) -> int:
+    last = max(i for i, r in enumerate(cfg["rounds"]) if r["name"] == group or r.get("extends") == group)
+    for i in range(last + 1, len(cfg["rounds"])):
+        if "extends" not in cfg["rounds"][i]:
+            return i
+    return len(cfg["rounds"])
+
+
+def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: Path) -> CvOutcome:
+    """Run the rounds in order, skipping config_ids already logged; stop after writing expansions."""
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    folds_path, curves_path = output_dir / "cv_folds.csv", output_dir / "tree_curves.csv"
+    log = _read_log(folds_path, FOLD_COLUMNS)
+    curves = _read_log(curves_path, CURVE_COLUMNS)
+    commit = git_commit()
+    n_folds = folds["variant_fold"].nunique()
+    baseline_id = config_id(cfg["baseline"])
+
+    def flush():
+        log[FOLD_COLUMNS].to_csv(folds_path, index=False)
+        curves[CURVE_COLUMNS].to_csv(curves_path, index=False)
+
+    def logged_ids(scheme: str) -> set[str]:
+        return set(log.loc[log["scheme"] == scheme, "config_id"])
+
+    current = cfg["baseline"]
+    for root in [r for r in cfg["rounds"] if "extends" not in r]:
+        entering = current
+        entering_id = config_id(entering)
+        known = {entering_id: entering}
+        group_ids: list[str] = []
+        for rnd in group_rounds(cfg, root["name"]):
+            candidates = round_candidates(rnd, entering)
+            for params in candidates:
+                known[config_id(params)] = params
+                group_ids.append(config_id(params))
+            done = logged_ids("variant")
+            todo, queued = [], set()
+            for params in candidates:
+                cid = config_id(params)
+                if cid not in done and cid not in queued:
+                    queued.add(cid)
+                    todo.append((cid, params, rnd["name"]))
+            if todo:
+                new_folds, new_curves = evaluate(cfg, todo, X, y, folds["variant_fold"], "variant", commit)
+                log, curves = _append(log, new_folds), _append(curves, new_curves)
+            flush()
+
+        summary = summarize(log, baseline_id)
+        wanted = set(group_ids) | {entering_id}
+        pool = summary[(summary["scheme"] == "variant") & summary["config_id"].isin(wanted)
+                       & (summary["folds"] == n_folds)]
+        if root["rule"] == "tolerance":
+            varied = list(root.get("params") or root["relative"])
+            chosen_id = select_tolerance(pool, varied, cfg, n_folds)
+        else:
+            others = sorted(set(group_ids) - {entering_id})
+            if len(others) != 1:
+                raise ValueError(f"round {root['name']}: must_beat_current needs exactly one challenger")
+            chosen_id = others[0] if beats(log, others[0], entering_id, cfg) else entering_id
+
+        new_rounds, skipped = propose_expansions(cfg, root["name"], pool, entering, logged_ids("variant"),
+                                                 _next_root_index(cfg, root["name"]))
+        _write_skipped(output_dir / "skipped_expansions.csv", skipped)
+        if new_rounds:
+            last = max(i for i, r in enumerate(cfg["rounds"])
+                       if r["name"] == root["name"] or r.get("extends") == root["name"])
+            cfg["rounds"][last + 1:last + 1] = new_rounds
+            save_config(cfg, config_path)
+            flush()
+            return CvOutcome("needs_commit", None, None, baseline_id,
+                             [r["name"] for r in new_rounds], skipped)
+        current = known[chosen_id]
+
+    current_id = config_id(current)
+    selected = baseline_id if current_id == baseline_id else (
+        current_id if beats(log, current_id, baseline_id, cfg) else baseline_id)
+    selected_params = current if selected == current_id else cfg["baseline"]
+    done = logged_ids("gene")
+    scored = {baseline_id: cfg["baseline"], selected: selected_params}
+    gene = [(cid, params, GENE_ROUND) for cid, params in scored.items() if cid not in done]
+    if gene:
+        new_folds, new_curves = evaluate(cfg, gene, X, y, folds["gene_fold"], "gene", commit)
+        log, curves = _append(log, new_folds), _append(curves, new_curves)
+    flush()
+    summarize(log, baseline_id).to_csv(output_dir / "cv_summary.csv", index=False)
+    return CvOutcome("done", selected, selected_params, baseline_id, [], [])
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+DEFAULT_CONFIG = CONFIGS / "gradient_boosting.yaml"
+DEFAULT_OUTPUT = RESULTS / "gradient_boosting"
+
+
+def _config_is_uncommitted(path: Path) -> bool:
+    done = subprocess.run(["git", "status", "--porcelain", "--", str(path)], cwd=ROOT,
+                          capture_output=True, text=True)
+    return bool(done.stdout.strip())
+
+
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(description="LightGBM tuning on ClinVar Conflicting")
+    sub = parser.add_subparsers(dest="command", required=True)
+    cv = sub.add_parser("cv", help="run the resumable round-by-round CV")
+    cv.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    cv.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+    args = parser.parse_args(argv)
+
+    config_path = args.config.resolve()
+    if config_path == DEFAULT_CONFIG.resolve() and _config_is_uncommitted(config_path):
+        sys.exit(f"{config_path} has uncommitted changes: commit the config before running cv")
+    cfg = load_config(config_path)
+    X, y, folds = load_train()
+    outcome = run_cv(cfg, config_path, X, y, folds, args.output_dir)
+    print(outcome)
+    if outcome.status == "needs_commit":
+        print("New rounds written to the config, commit it and rerun: " + ", ".join(outcome.new_rounds))
+        sys.exit(3)
+
+
+if __name__ == "__main__":
+    main()
