@@ -57,7 +57,8 @@ def load_config(path: Path | None = None) -> dict:
 
 def save_config(cfg: dict, path: Path) -> None:
     with Path(path).open("w", encoding="utf-8") as stream:
-        yaml.safe_dump(cfg, stream, sort_keys=False, allow_unicode=True)
+        yaml.safe_dump(cfg, stream, sort_keys=False, allow_unicode=True,
+                       default_flow_style=None, width=1000)
 
 
 def config_id(params: dict) -> str:
