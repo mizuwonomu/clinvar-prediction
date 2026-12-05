@@ -19,6 +19,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from sklearn.metrics import precision_recall_curve
 
 from src import evaluate
 from src import gradient_boosting as gb
@@ -275,3 +276,44 @@ def plot_learning_rates(report_curves: pd.DataFrame, figures_dir: Path):
     ax.set_ylabel("valid AP")
     ax.legend()
     return _save(fig, figures_dir, "learning_rate_comparison.png")
+
+
+def _confusion_ax(ax, counts: dict, title: str):
+    """Confusion matrix heatmap: counts and share of the true class in each cell."""
+    matrix = np.array([[counts["tn"], counts["fp"]], [counts["fn"], counts["tp"]]])
+    share = matrix / matrix.sum(axis=1, keepdims=True)
+    ax.imshow(share, cmap="Blues", vmin=0, vmax=1)
+    for i in range(2):
+        for j in range(2):
+            ax.text(j, i, f"{matrix[i, j]:,}\n({share[i, j]:.1%})", ha="center", va="center",
+                    color="white" if share[i, j] > 0.5 else "black")
+    ax.set_xticks([0, 1], ["dự đoán 0", "dự đoán 1"])
+    ax.set_yticks([0, 1], ["thật 0\n(nhất quán)", "thật 1\n(conflicting)"])
+    ax.set_title(title)
+
+
+def plot_oof_pr_and_confusion(oof: pd.DataFrame, threshold: float, figures_dir: Path):
+    """Out-of-fold PR curve with the frozen F1-max threshold marked, and the confusion matrix there."""
+    y, proba = oof["y"].to_numpy(), oof["proba"].to_numpy()
+    scored = metrics.classification_metrics(y, proba, threshold)
+    precision, recall, _ = precision_recall_curve(y, proba)
+    fig, (ax_pr, ax_cm) = plt.subplots(1, 2, figsize=(11, 4.5))
+    ax_pr.plot(recall, precision, label=f"OOF, AP = {scored['ap']:.4f}")
+    ax_pr.axhline(y.mean(), color="grey", linestyle=":", label=f"tỉ lệ lớp 1 = {y.mean():.3f}")
+    ax_pr.scatter([scored["recall"]], [scored["precision"]], color="red", zorder=3,
+                  label=f"ngưỡng {threshold:.3f}: P = {scored['precision']:.3f}, R = {scored['recall']:.3f}")
+    ax_pr.set_xlabel("recall")
+    ax_pr.set_ylabel("precision")
+    ax_pr.legend()
+    _confusion_ax(ax_cm, scored, f"Out-of-fold tại ngưỡng {threshold:.3f}")
+    print(pd.Series(scored).to_string())
+    return _save(fig, figures_dir, "oof_pr_confusion.png")
+
+
+def plot_test_confusion(test_metrics: pd.DataFrame, figures_dir: Path):
+    """Confusion matrix of the one-time test scoring, from `test_metrics.csv`."""
+    row = test_metrics.iloc[0]
+    fig, ax = plt.subplots(figsize=(5.5, 4.5))
+    _confusion_ax(ax, {k: int(row[k]) for k in ("tn", "fp", "fn", "tp")},
+                  f"Test tại ngưỡng {row['threshold']:.3f}")
+    return _save(fig, figures_dir, "test_confusion.png")

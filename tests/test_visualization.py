@@ -145,5 +145,15 @@ class PlotSmokeTests(unittest.TestCase):
                 "validation_curve_preprocessing_preprocessing.png", "variant_vs_gene.png"])
 
 
+    def test_pr_and_confusion_plots_write_their_pngs(self):
+        oof = pd.DataFrame({"y": [0, 0, 1, 1, 0, 1], "proba": [0.1, 0.4, 0.35, 0.8, 0.2, 0.9]})
+        test_metrics = pd.DataFrame([{"threshold": 0.35, "tn": 50, "fp": 10, "fn": 5, "tp": 15}])
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            out = Path(tmp) / "figures"
+            viz.plot_oof_pr_and_confusion(oof, 0.35, out)
+            viz.plot_test_confusion(test_metrics, out)
+            self.assertEqual(sorted(path.name for path in out.glob("*.png")),
+                             ["oof_pr_confusion.png", "test_confusion.png"])
+
 if __name__ == "__main__":
     unittest.main()
