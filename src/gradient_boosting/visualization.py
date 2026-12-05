@@ -4,7 +4,9 @@ Shared tables:
 - `cv_summary.csv` comes from `metrics.summarize`; selection (`src.gradient_boosting.evaluate`) and the variant/gene
   figure read the same table.
 - `validation_curve_table` and `tree_curve_table` are defined here and feed the validation-curve and
-  tree-curve figures (and nothing else).
+  tree-curve figures (and nothing else); `plot_all_validation_curves` redraws every validation curve and
+  the learning-rate comparison as panels of one figure from the same tables.
+- `threshold_metric_table` (out-of-fold vs test metrics) feeds the grouped-bar figure only.
 
 This is the only module that draws. Each plot function takes the config and/or the logged results
 plus `figures_dir`, saves one PNG per figure and returns the matplotlib figure(s). It never fits a
@@ -104,11 +106,13 @@ def _save(fig, figures_dir: Path, name: str):
     return fig
 
 
-def plot_validation_curves(cfg: dict, folds: pd.DataFrame, selected_params: dict | None,
-                           figures_dir: Path) -> list:
-    """Train/valid AP per value of each parameter varied in each root round."""
+def _validation_tables(cfg: dict, folds: pd.DataFrame, selected_params: dict | None):
+    """Yield (round name, varied parameter, curve table) for every parameter of every root round.
+
+    Parameters of the round other than the plotted one stay at the selected config's value (if the
+    round has it), else at the most frequent value.
+    """
     variant = folds[folds["scheme"] == "variant"]
-    figures = []
     for rnd in [r for r in cfg["rounds"] if "extends" not in r]:
         if variant[variant["round"] == rnd["name"]].empty:
             print(f"chưa có dòng log cho vòng {rnd['name']}")
@@ -126,22 +130,61 @@ def plot_validation_curves(cfg: dict, folds: pd.DataFrame, selected_params: dict
                 target = selected_params[other] if selected_params and (column == selected_params[other]).any() \
                     else column.mode().iloc[0]
                 keep &= column == target
-            table = validation_curve_table(frame[keep], round_names, param)
-            print(f"vòng {rnd['name']} - {param}")
-            print(table.to_string())
-            fig, ax = plt.subplots(figsize=(6, 4))
-            categorical = table["value"].map(lambda v: isinstance(v, str)).any()
-            x = np.arange(len(table)) if categorical else table["value"]
-            for col, label in (("train_ap", "train"), ("valid_ap", "valid")):
-                ax.errorbar(x, table[f"{col}_mean"], yerr=table[f"{col}_se"], marker="o", capsize=3, label=label)
-            if categorical:
-                ax.set_xticks(x, table["value"].astype(str))
-            ax.set_xlabel(param)
-            ax.set_ylabel("AP")
-            ax.set_title(f"vòng {rnd['name']}")
-            ax.legend()
-            figures.append(_save(fig, figures_dir, f"validation_curve_{rnd['name']}_{param}.png"))
+            yield rnd["name"], param, validation_curve_table(frame[keep], round_names, param)
+
+
+def _draw_validation_curve(ax, table: pd.DataFrame, param: str, title: str, selected_value=None):
+    """Train/valid AP (mean +- SE) against the values of `param`; dashed line at the selected value."""
+    categorical = table["value"].map(lambda v: isinstance(v, str)).any()
+    x = np.arange(len(table)) if categorical else table["value"]
+    for col, label in (("train_ap", "train"), ("valid_ap", "valid")):
+        ax.errorbar(x, table[f"{col}_mean"], yerr=table[f"{col}_se"], marker="o", capsize=3, label=label)
+    if categorical:
+        ax.set_xticks(x, table["value"].astype(str))
+    if selected_value is not None and (table["value"] == selected_value).any():
+        position = int(np.flatnonzero(table["value"] == selected_value)[0]) if categorical else selected_value
+        ax.axvline(position, color="k", linestyle="--", linewidth=0.8, label="đã chọn")
+    ax.set_xlabel(param)
+    ax.set_ylabel("AP")
+    ax.set_title(title)
+    ax.legend(fontsize=8)
+
+
+def plot_validation_curves(cfg: dict, folds: pd.DataFrame, selected_params: dict | None,
+                           figures_dir: Path) -> list:
+    """Train/valid AP per value of each parameter varied in each root round."""
+    figures = []
+    for round_name, param, table in _validation_tables(cfg, folds, selected_params):
+        print(f"vòng {round_name} - {param}")
+        print(table.to_string())
+        fig, ax = plt.subplots(figsize=(6, 4))
+        _draw_validation_curve(ax, table, param, f"vòng {round_name}")
+        figures.append(_save(fig, figures_dir, f"validation_curve_{round_name}_{param}.png"))
     return figures
+
+
+def plot_all_validation_curves(cfg: dict, folds: pd.DataFrame, report_curves: pd.DataFrame | None,
+                               selected_params: dict | None, chosen_trees: int, figures_dir: Path,
+                               columns: int = 3):
+    """One figure: a panel per validation curve of `plot_validation_curves` (dashed line = selected
+    value) plus a last panel with the learning-rate comparison of `plot_learning_rates`."""
+    panels = list(_validation_tables(cfg, folds, selected_params))
+    n_panels = len(panels) + (report_curves is not None)
+    rows = -(-n_panels // columns)
+    fig, axes = plt.subplots(rows, columns, figsize=(5.5 * columns, 4 * rows), squeeze=False)
+    flat = list(axes.ravel())
+    for ax, (round_name, param, table) in zip(flat, panels):
+        chosen = selected_params.get(param) if selected_params else None
+        _draw_validation_curve(ax, table, param, f"vòng {round_name} - {param}", chosen)
+    if report_curves is not None:
+        ax = flat[len(panels)]
+        _draw_learning_rates(ax, report_curves)
+        ax.axvline(chosen_trees, color="k", linestyle="--", linewidth=0.8, label="số cây đã chọn")
+        ax.set_title("so sánh learning rate (report-only)")
+        ax.legend(fontsize=8)
+    for ax in flat[n_panels:]:
+        ax.set_visible(False)
+    return _save(fig, figures_dir, "validation_curves_all.png")
 
 
 def plot_tree_curves(cfg: dict, curves: pd.DataFrame, baseline_id: str, selected_id: str,
@@ -269,10 +312,9 @@ def plot_variant_vs_gene(summary: pd.DataFrame, baseline_id: str, selected_id: s
     return _save(fig, figures_dir, "variant_vs_gene.png")
 
 
-def plot_learning_rates(report_curves: pd.DataFrame, figures_dir: Path):
+def _draw_learning_rates(ax, report_curves: pd.DataFrame):
     """Valid AP mean +- SE by tree count for each learning rate of the report-only run."""
     lr = report_curves[report_curves["variant_label"].str.startswith("learning_rate=")]
-    fig, ax = plt.subplots(figsize=(7, 4.5))
     for label, group in lr.groupby("variant_label"):
         table = tree_curve_table(group, group["config_id"].iloc[0])
         ax.plot(table["n_trees"], table["valid_ap_mean"], label=label)
@@ -281,6 +323,12 @@ def plot_learning_rates(report_curves: pd.DataFrame, figures_dir: Path):
     ax.set_xlabel("số cây")
     ax.set_ylabel("valid AP")
     ax.legend()
+
+
+def plot_learning_rates(report_curves: pd.DataFrame, figures_dir: Path):
+    """Valid AP mean +- SE by tree count for each learning rate of the report-only run."""
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    _draw_learning_rates(ax, report_curves)
     return _save(fig, figures_dir, "learning_rate_comparison.png")
 
 
@@ -339,3 +387,33 @@ def plot_test_confusion(test_metrics: pd.DataFrame, figures_dir: Path):
     _confusion_ax(ax, {k: int(row[k]) for k in ("tn", "fp", "fn", "tp")},
                   f"Test tại ngưỡng {row['threshold']:.3f}")
     return _save(fig, figures_dir, "test_confusion.png")
+
+
+THRESHOLD_METRICS = ["f1", "accuracy", "ap", "recall", "precision"]
+
+
+def threshold_metric_table(oof: pd.DataFrame, test_metrics: pd.DataFrame, threshold: float) -> pd.DataFrame:
+    """Metric x {out-of-fold, test}: OOF scored at `threshold` (AP from the probabilities), test as logged."""
+    scored = metrics.classification_metrics(oof["y"].to_numpy(), oof["proba"].to_numpy(), threshold)
+    test_row = test_metrics.iloc[0]
+    return pd.DataFrame({"out-of-fold": [scored[m] for m in THRESHOLD_METRICS],
+                         "test": [float(test_row[m]) for m in THRESHOLD_METRICS]},
+                        index=pd.Index(THRESHOLD_METRICS, name="metric"))
+
+
+def plot_threshold_metrics(oof: pd.DataFrame, test_metrics: pd.DataFrame, threshold: float, figures_dir: Path):
+    """Grouped bars of F1, accuracy, AP, recall and precision for out-of-fold and test at the frozen threshold."""
+    table = threshold_metric_table(oof, test_metrics, threshold)
+    print(table.to_string())
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    width = 0.38
+    x = np.arange(len(table))
+    for i, group in enumerate(table.columns):
+        bars = ax.bar(x + (i - 0.5) * width, table[group], width, label=group)
+        ax.bar_label(bars, fmt="%.3f", fontsize=8, padding=2)
+    ax.set_xticks(x, [m.upper() if m in ("ap", "f1") else m for m in table.index])
+    ax.set_ylim(0, 1.05)
+    ax.set_ylabel("giá trị")
+    ax.set_title(f"Chỉ số tại ngưỡng {threshold:.3f}")
+    ax.legend()
+    return _save(fig, figures_dir, "threshold_metrics_oof_vs_test.png")

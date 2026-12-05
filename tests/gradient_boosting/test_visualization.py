@@ -155,5 +155,54 @@ class PlotSmokeTests(unittest.TestCase):
             self.assertEqual(sorted(path.name for path in out.glob("*.png")),
                              ["oof_pr_roc_confusion.png", "test_confusion.png"])
 
+    def test_all_validation_curves_has_one_panel_per_curve_plus_learning_rates(self):
+        folds, _, _, selected = self.fold_frames()
+        report_curves = pd.DataFrame([{"variant_label": f"learning_rate={rate}", "config_id": "c",
+                                       "scheme": "variant", "fold": fold, "n_trees": n_trees,
+                                       "train_ap": 0.5, "valid_ap": 0.3}
+                                      for rate in (0.1, 0.02) for fold in (1, 2) for n_trees in (50, 100)])
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            out = Path(tmp) / "figures"
+            fig = viz.plot_all_validation_curves(self.cfg, folds, report_curves, selected, 100, out)
+            self.assertTrue((out / "validation_curves_all.png").exists())
+        # 4 validation curves (n_estimators, preprocessing, num_leaves, min_child_samples) + 1 learning-rate
+        # panel in a 2 x 3 grid: 5 visible, 1 hidden
+        self.assertEqual(len(fig.axes), 6)
+        self.assertEqual([ax.get_title() for ax in fig.axes if ax.get_visible()], [
+            "vòng n_estimators - n_estimators", "vòng preprocessing - preprocessing",
+            "vòng complexity - num_leaves", "vòng complexity - min_child_samples",
+            "so sánh learning rate (report-only)"])
+
+    def test_all_validation_curves_without_report_curves_has_only_validation_panels(self):
+        folds, _, _, selected = self.fold_frames()
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            fig = viz.plot_all_validation_curves(self.cfg, folds, None, selected, 100, Path(tmp))
+        self.assertEqual(sum(ax.get_visible() for ax in fig.axes), 4)
+
+    def test_threshold_metric_table_hand_values(self):
+        # threshold 0.5: pred = [0, 0, 1, 1, 1, 0] vs y = [0, 1, 1, 0, 1, 0] -> tp 2, fp 1, fn 1, tn 2
+        # precision = recall = 2/3, f1 = 2/3, accuracy = 4/6
+        oof = pd.DataFrame({"y": [0, 1, 1, 0, 1, 0], "proba": [0.1, 0.4, 0.7, 0.8, 0.9, 0.2]})
+        test_metrics = pd.DataFrame([{"accuracy": 0.7, "precision": 0.45, "recall": 0.69, "f1": 0.55, "ap": 0.52}])
+        table = viz.threshold_metric_table(oof, test_metrics, 0.5)
+        self.assertEqual(table.index.tolist(), ["f1", "accuracy", "ap", "recall", "precision"])
+        self.assertEqual(table.columns.tolist(), ["out-of-fold", "test"])
+        np.testing.assert_allclose(table["out-of-fold"][["f1", "accuracy", "recall", "precision"]],
+                                   [2 / 3, 4 / 6, 2 / 3, 2 / 3])
+        # AP: ranking 0.9(1), 0.8(0), 0.7(1), 0.4(1), 0.2(0), 0.1(0) -> precision at the 3 positives 1, 2/3, 3/4
+        self.assertAlmostEqual(table.loc["ap", "out-of-fold"], (1 + 2 / 3 + 3 / 4) / 3)
+        self.assertEqual(table["test"].tolist(), [0.55, 0.7, 0.52, 0.69, 0.45])
+
+    def test_plot_threshold_metrics_draws_two_bars_per_metric_with_value_labels(self):
+        oof = pd.DataFrame({"y": [0, 1, 1, 0, 1, 0], "proba": [0.1, 0.4, 0.7, 0.8, 0.9, 0.2]})
+        test_metrics = pd.DataFrame([{"accuracy": 0.7, "precision": 0.45, "recall": 0.69, "f1": 0.55, "ap": 0.52}])
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            fig = viz.plot_threshold_metrics(oof, test_metrics, 0.5, Path(tmp))
+            self.assertTrue((Path(tmp) / "threshold_metrics_oof_vs_test.png").exists())
+        ax = fig.axes[0]
+        self.assertEqual(len(ax.patches), 10)
+        self.assertIn("0.550", [t.get_text() for t in ax.texts])
+
+
 if __name__ == "__main__":
     unittest.main()
