@@ -12,6 +12,7 @@ from lightgbm import LGBMClassifier
 from sklearn.datasets import make_classification
 
 from src import gradient_boosting as gb
+from src import metrics
 
 FIXTURE = Path(__file__).parent / "fixtures" / "gradient_boosting_test.yaml"
 
@@ -163,111 +164,6 @@ class TreeScoringTests(unittest.TestCase):
                         curve_max=100, step=50, score_at=[30, 100])
         # tree counts {30, 50, 100}, each scored once on train and once on valid
         self.assertEqual(spy.call_count, 6)
-
-
-class SelectionTests(unittest.TestCase):
-    def setUp(self):
-        self.cfg = gb.load_config()
-        self.varied = ["num_leaves", "min_child_samples"]
-
-    def params(self, leaves, min_child):
-        return {**self.cfg["baseline"], "num_leaves": leaves, "min_child_samples": min_child}
-
-    def fold_rows(self, params, valid_aps, scheme="variant", rnd="complexity"):
-        return [{"model": gb.MODEL_LABEL, "config_id": gb.config_id(params),
-                 "params": json.dumps(params, sort_keys=True), "round": rnd, "scheme": scheme,
-                 "fold": i + 1, "train_ap": 0.6, "valid_ap": ap, "gap": 0.6 - ap,
-                 "valid_logloss": 0.5, "valid_roc_auc": 0.7, "fit_seconds": 1.0}
-                for i, ap in enumerate(valid_aps)]
-
-    def pool(self, specs):
-        """specs: (leaves, min_child, mean, se, folds). APs [m+d, m-d, m+d, m-d, m] have sample
-        std d, so se = d / sqrt(5); a 4-fold config keeps the first four."""
-        rows = []
-        for leaves, min_child, mean, se, n in specs:
-            d = se * np.sqrt(5)
-            aps = [mean + d, mean - d, mean + d, mean - d, mean][:n]
-            rows += self.fold_rows(self.params(leaves, min_child), aps)
-        summary = gb.summarize(pd.DataFrame(rows), gb.config_id(self.cfg["baseline"]))
-        return summary[summary.scheme == "variant"]
-
-    SPECS = [(63, 20, 0.510, 0.001, 5), (31, 50, 0.509, 0.001, 5),
-             (31, 200, 0.5085, 0.001, 5), (15, 200, 0.5079, 0.001, 5)]
-
-    def cid(self, leaves, min_child):
-        return gb.config_id(self.params(leaves, min_child))
-
-    def test_summary_se_and_folds_up(self):
-        base = self.params(31, 20)
-        cand = self.params(63, 20)
-        log = pd.DataFrame(self.fold_rows(base, [0.5] * 5)
-                           + self.fold_rows(cand, [0.50, 0.51, 0.52, 0.53, 0.54]))
-        out = gb.summarize(log, gb.config_id(base)).set_index(["config_id", "scheme"])
-        row = out.loc[(gb.config_id(cand), "variant")]
-        self.assertAlmostEqual(row["valid_ap_mean"], 0.52, places=12)
-        self.assertAlmostEqual(row["valid_ap_se"], 0.0070711, places=7)
-        self.assertEqual(row["folds"], 5)
-        self.assertEqual(row["folds_up_vs_baseline"], 4)
-        self.assertEqual(out.loc[(gb.config_id(base), "variant"), "folds_up_vs_baseline"], 0)
-        self.assertEqual(row["model"], gb.MODEL_LABEL)
-
-    def test_summary_folds_up_nan_without_baseline_in_scheme(self):
-        base = self.params(31, 20)
-        log = pd.DataFrame(self.fold_rows(base, [0.5] * 5, scheme="variant")
-                           + self.fold_rows(base, [0.6] * 5, scheme="gene"))
-        out = gb.summarize(log, "no_such_baseline")
-        self.assertTrue(out["folds_up_vs_baseline"].isna().all())
-
-    def test_simplicity_key_directions(self):
-        order = self.cfg["simplicity_order"]
-        varied = ["num_leaves", "min_child_samples", "preprocessing"]
-        params = {**self.cfg["baseline"], "num_leaves": 31, "min_child_samples": 200,
-                  "preprocessing": "B"}
-        self.assertEqual(gb.simplicity_key(params, varied, order), (31, -200, 1))
-
-    def test_two_param_simplest_within_tolerance(self):
-        # best=(63,20,0.510,se 0.001) -> tol=0.002 -> band >= 0.508: (31,50), (31,200), (63,20)
-        # outside: (15,200,0.5079). leaves ascending then min_child descending -> (31,200)
-        chosen = gb.select_tolerance(self.pool(self.SPECS), self.varied, self.cfg, 5)
-        self.assertEqual(chosen, self.cid(31, 200))
-
-    def test_tolerance_uses_se_when_larger(self):
-        # best se=0.004 -> tol=0.004 -> (15,200,0.5079) enters the band and wins
-        specs = [(63, 20, 0.510, 0.004, 5)] + self.SPECS[1:]
-        chosen = gb.select_tolerance(self.pool(specs), self.varied, self.cfg, 5)
-        self.assertEqual(chosen, self.cid(15, 200))
-
-    def test_incomplete_config_ineligible(self):
-        # a 4-fold config with the highest mean (0.530) is skipped
-        pool = self.pool(self.SPECS + [(127, 5, 0.530, 0.001, 4)])
-        chosen = gb.select_tolerance(pool, self.varied, self.cfg, 5)
-        self.assertEqual(chosen, self.cid(31, 200))
-
-    def test_select_without_eligible_row_raises(self):
-        pool = self.pool([(127, 5, 0.530, 0.001, 4)])
-        with self.assertRaisesRegex(ValueError, "eligible"):
-            gb.select_tolerance(pool, self.varied, self.cfg, 5)
-
-    def test_beats_needs_gain_and_four_wins(self):
-        ref, cand = self.params(31, 20), self.params(63, 20)
-        base_aps = [0.500] * 5
-
-        def verdict(cand_aps):
-            log = pd.DataFrame(self.fold_rows(ref, base_aps) + self.fold_rows(cand, cand_aps))
-            return gb.beats(log, gb.config_id(cand), gb.config_id(ref), self.cfg)
-
-        # gain 0.003 (mean) but only 3 of 5 folds up -> False
-        self.assertFalse(verdict([0.512, 0.512, 0.512, 0.4895, 0.4895]))
-        # gain 0.0025, 4 of 5 folds up -> True
-        self.assertTrue(verdict([0.5075, 0.5075, 0.5075, 0.5075, 0.4825]))
-        # gain 0.0015, 5 of 5 folds up -> False
-        self.assertFalse(verdict([0.5015] * 5))
-
-    def test_beats_rejects_mismatched_folds(self):
-        ref, cand = self.params(31, 20), self.params(63, 20)
-        log = pd.DataFrame(self.fold_rows(ref, [0.5] * 5) + self.fold_rows(cand, [0.6] * 4))
-        with self.assertRaisesRegex(ValueError, "folds"):
-            gb.beats(log, gb.config_id(cand), gb.config_id(ref), self.cfg)
 
 
 class EdgeRuleTests(unittest.TestCase):
@@ -462,11 +358,6 @@ class FinalStageTests(unittest.TestCase):
         gb.freeze(cfg, self.config_path, gb.config_id(self.params), self.params, 0.51, 0.003, 0.35)
         return gb.load_config(self.config_path)
 
-    def test_f1_threshold_hand_value(self):
-        # F1 at 0.35 is 0.8, above 0.667 at 0.1/0.4 and 0.667 at 0.8
-        threshold = gb.f1_max_threshold(np.array([0, 0, 1, 1]), np.array([0.1, 0.4, 0.35, 0.8]))
-        self.assertAlmostEqual(threshold, 0.35)
-
     def test_freeze_writes_once(self):
         cfg = self.with_final()
         self.assertEqual(cfg["final"], {"config_id": gb.config_id(self.params),
@@ -613,7 +504,7 @@ class SmokeTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows["round"].iloc[0], "n_estimators")
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(gb, "select_tolerance", wraps=gb.select_tolerance) as spy:
+                mock.patch.object(metrics, "select_tolerance", wraps=metrics.select_tolerance) as spy:
             self.run_fixture(tmp)
         pools = [call.args[0] for call in spy.call_args_list
                  if call.args[1] == ["num_leaves", "min_child_samples"]]
@@ -653,7 +544,7 @@ class SmokeTests(unittest.TestCase):
             before = gb._read_log(Path(tmp) / "out" / "cv_folds.csv", gb.FOLD_COLUMNS)
             # resume on the saved config, real expansion rule, a different commit
             with mock.patch.object(gb, "git_commit", return_value="abcdef0"), \
-                    mock.patch.object(gb, "select_tolerance", wraps=gb.select_tolerance) as spy:
+                    mock.patch.object(metrics, "select_tolerance", wraps=metrics.select_tolerance) as spy:
                 resumed = gb.run_cv(saved, Path(tmp) / "config.yaml", self.X, self.y, self.folds,
                                     Path(tmp) / "out")
             after = gb._read_log(Path(tmp) / "out" / "cv_folds.csv", gb.FOLD_COLUMNS)

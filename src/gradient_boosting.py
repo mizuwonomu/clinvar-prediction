@@ -1,4 +1,4 @@
-"""LightGBM model family: config, data/pipeline, scoring, selection, CV runner."""
+"""LightGBM model family: config, data/pipeline, tree-count scoring, CV runner, final stages."""
 from __future__ import annotations
 
 import argparse
@@ -17,12 +17,10 @@ import yaml
 from lightgbm import LGBMClassifier
 from scipy import sparse
 from sklearn.base import clone
-from sklearn.metrics import (accuracy_score, average_precision_score, confusion_matrix, f1_score,
-                             log_loss, precision_recall_curve, precision_score, recall_score,
-                             roc_auc_score)
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer
 
+from src import metrics
 from src.paths import CONFIGS, FEATURE_RETAINED, RESULTS, ROOT
 from study_retained import read_model_inputs  # also provides RareConsequence for unpickling
 
@@ -230,101 +228,19 @@ def fit_fold(cfg: dict, params: dict, X_tr, y_tr, X_va, y_va,
     for k in sorted(set(points) | set(score_at)):
         p_tr = model.predict_proba(Xt_tr, num_iteration=k)[:, 1]
         p_va = model.predict_proba(Xt_va, num_iteration=k)[:, 1]
-        train_ap = average_precision_score(y_tr, p_tr)
-        valid_ap = average_precision_score(y_va, p_va)
+        if k in score_at:
+            scores[k] = {**metrics.fold_scores(y_tr, p_tr, y_va, p_va), "valid_proba": p_va}
+            train_ap, valid_ap = scores[k]["train_ap"], scores[k]["valid_ap"]
+        else:
+            train_ap, valid_ap = metrics.average_precision(y_tr, p_tr), metrics.average_precision(y_va, p_va)
         if k in points:
             curve_by_k[k] = {"n_trees": k, "train_ap": train_ap, "valid_ap": valid_ap}
-        if k in score_at:
-            scores[k] = {"train_ap": train_ap, "valid_ap": valid_ap,
-                         "valid_logloss": log_loss(y_va, p_va),
-                         "valid_roc_auc": roc_auc_score(y_va, p_va),
-                         "valid_proba": p_va}
     curve = [curve_by_k[k] for k in points]
     return {"fit_seconds": fit_seconds, "curve": curve, "scores": scores}
 
 
 # --------------------------------------------------------------------------
-# Selection (contract section 8)
-# --------------------------------------------------------------------------
-
-SUMMARY_METRICS = ["train_ap", "valid_ap", "gap", "valid_logloss", "valid_roc_auc", "fit_seconds"]
-
-
-def summarize(folds: pd.DataFrame, baseline_id: str) -> pd.DataFrame:
-    """One row per (config_id, scheme): mean/std/SE per metric and folds won against the baseline."""
-    rows = []
-    for (cid, scheme), group in folds.groupby(["config_id", "scheme"], sort=True):
-        n = len(group)
-        row = {"model": group["model"].iloc[0], "config_id": cid, "params": group["params"].iloc[0],
-               "round": group["round"].iloc[0], "scheme": scheme, "folds": n}
-        for metric in SUMMARY_METRICS:
-            std = group[metric].std(ddof=1)
-            row[f"{metric}_mean"] = group[metric].mean()
-            row[f"{metric}_std"] = std
-            row[f"{metric}_se"] = std / np.sqrt(n)
-        rows.append(row)
-    summary = pd.DataFrame(rows)
-
-    base = folds[folds["config_id"] == baseline_id]
-    ups = []
-    for cid, scheme in zip(summary["config_id"], summary["scheme"]):
-        ref = base[base["scheme"] == scheme].set_index("fold")["valid_ap"]
-        if ref.empty:
-            ups.append(np.nan)
-            continue
-        cand = folds[(folds["config_id"] == cid) & (folds["scheme"] == scheme)]
-        cand = cand.set_index("fold")["valid_ap"]
-        ups.append(int((cand > ref.reindex(cand.index)).sum()))
-    summary["folds_up_vs_baseline"] = ups
-    return summary
-
-
-def simplicity_key(params: dict, varied: list[str], order: dict) -> tuple:
-    """Sort key following `varied`: ascending -> value, descending -> -value, list -> index."""
-    key = []
-    for name in varied:
-        rule = order[name]
-        if rule == "ascending":
-            key.append(params[name])
-        elif rule == "descending":
-            key.append(-params[name])
-        else:
-            key.append(list(rule).index(params[name]))
-    return tuple(key)
-
-
-def select_tolerance(pool: pd.DataFrame, varied: list[str], cfg: dict, n_folds: int) -> str:
-    """Simplest eligible config whose mean AP is within max(best SE, floor) of the best."""
-    eligible = pool[(pool["folds"] == n_folds) & np.isfinite(pool["valid_ap_mean"])]
-    if eligible.empty:
-        raise ValueError(f"no eligible configuration with {n_folds} finite folds")
-    best = eligible.loc[eligible["valid_ap_mean"].idxmax()]
-    tol = max(best["valid_ap_se"], cfg["selection"]["tolerance_floor"])
-    band = eligible[eligible["valid_ap_mean"] >= best["valid_ap_mean"] - tol]
-    order = cfg["simplicity_order"]
-    ranked = sorted((simplicity_key(json.loads(p), varied, order), cid)
-                    for p, cid in zip(band["params"], band["config_id"]))
-    return ranked[0][1]
-
-
-def beats(folds: pd.DataFrame, candidate_id: str, reference_id: str, cfg: dict) -> bool:
-    """Candidate replaces reference: enough mean-AP gain and enough per-fold wins (variant scheme)."""
-    variant = folds[folds["scheme"] == "variant"]
-    series = {}
-    for name, cid in (("candidate", candidate_id), ("reference", reference_id)):
-        series[name] = variant[variant["config_id"] == cid].set_index("fold")["valid_ap"]
-        if series[name].empty:
-            raise ValueError(f"no variant rows for {name} {cid!r}")
-    if set(series["candidate"].index) != set(series["reference"].index):
-        raise ValueError("candidate and reference cover different folds")
-    cand, ref = series["candidate"], series["reference"].reindex(series["candidate"].index)
-    sel = cfg["selection"]
-    return bool(cand.mean() - ref.mean() >= sel["min_gain_over_baseline"]
-                and (cand > ref).sum() >= sel["min_folds_up_vs_baseline"])
-
-
-# --------------------------------------------------------------------------
-# Rounds and the pre-declared edge rule (spec section 4.4)
+# Rounds and the pre-declared edge rule
 # --------------------------------------------------------------------------
 
 def _relative_values(spec: dict, center: int, steps: list) -> list[int]:
@@ -434,7 +350,7 @@ def propose_expansions(cfg: dict, group: str, pool: pd.DataFrame, current: dict,
 
 
 # --------------------------------------------------------------------------
-# CV runner (spec sections 4.3 and 4.5)
+# CV runner
 # --------------------------------------------------------------------------
 
 SKIPPED_COLUMNS = ["round", "param", "side", "new_configs", "projected_total"]
@@ -582,18 +498,18 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
                 log, curves = _append(log, new_folds), _append(curves, new_curves)
             flush()
 
-        summary = summarize(log, baseline_id)
+        summary = metrics.summarize(log, baseline_id)
         wanted = set(group_ids) | {entering_id}
         pool = summary[(summary["scheme"] == "variant") & summary["config_id"].isin(wanted)
                        & (summary["folds"] == n_folds)]
         if root["rule"] == "tolerance":
             varied = list(root.get("params") or root["relative"])
-            chosen_id = select_tolerance(pool, varied, cfg, n_folds)
+            chosen_id = metrics.select_tolerance(pool, varied, cfg, n_folds)
         else:
             others = sorted(set(group_ids) - {entering_id})
             if len(others) != 1:
                 raise ValueError(f"round {root['name']}: must_beat_current needs exactly one challenger")
-            chosen_id = others[0] if beats(log, others[0], entering_id, cfg) else entering_id
+            chosen_id = others[0] if metrics.beats(log, others[0], entering_id, cfg) else entering_id
 
         new_rounds, skipped = propose_expansions(cfg, root["name"], pool, entering, logged_ids("variant"),
                                                  _next_root_index(cfg, root["name"]))
@@ -610,7 +526,7 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
 
     current_id = config_id(current)
     selected = baseline_id if current_id == baseline_id else (
-        current_id if beats(log, current_id, baseline_id, cfg) else baseline_id)
+        current_id if metrics.beats(log, current_id, baseline_id, cfg) else baseline_id)
     selected_params = current if selected == current_id else cfg["baseline"]
     done = logged_ids("gene")
     scored = {baseline_id: cfg["baseline"], selected: selected_params}
@@ -619,12 +535,12 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
         new_folds, new_curves = evaluate(cfg, gene, X, y, folds["gene_fold"], "gene", commit)
         log, curves = _append(log, new_folds), _append(curves, new_curves)
     flush()
-    summarize(log, baseline_id).to_csv(output_dir / "cv_summary.csv", index=False)
+    metrics.summarize(log, baseline_id).to_csv(output_dir / "cv_summary.csv", index=False)
     return CvOutcome("done", selected, selected_params, baseline_id, [], [])
 
 
 # --------------------------------------------------------------------------
-# Threshold, freeze, report and test stages (spec section 4.6, contract sections 9-10)
+# Threshold, freeze, report and test stages
 # --------------------------------------------------------------------------
 
 TEST_METRIC_COLUMNS = ["model", "config_id", "params", "threshold", "n_test", "accuracy", "precision",
@@ -636,15 +552,6 @@ def _config_is_uncommitted(path: Path) -> bool:
     done = subprocess.run(["git", "status", "--porcelain", "--", str(path)], cwd=ROOT,
                           capture_output=True, text=True)
     return bool(done.stdout.strip())
-
-
-def f1_max_threshold(y: np.ndarray, proba: np.ndarray) -> float:
-    """First threshold reaching the highest F1 on the precision-recall curve."""
-    precision, recall, thresholds = precision_recall_curve(y, proba)
-    precision, recall = precision[:-1], recall[:-1]
-    total = precision + recall
-    f1 = np.divide(2 * precision * recall, total, out=np.zeros_like(total), where=total > 0)
-    return float(thresholds[int(np.argmax(f1))])
 
 
 def out_of_fold_proba(cfg: dict, params: dict, X, y, fold_col: pd.Series) -> np.ndarray:
@@ -732,30 +639,19 @@ def final_fit_and_test(cfg: dict, config_path: Path, output_dir: Path, checkpoin
         raise ValueError(f"expected {n_test} test rows, got {len(X_test)}")
 
     proba = model.predict_proba(X_test)[:, 1]
-    pred = (proba >= final["threshold"]).astype(int)
-    tn, fp, fn, tp = confusion_matrix(y_test, pred, labels=[0, 1]).ravel()
-    metrics = {"model": MODEL_LABEL, "config_id": final["config_id"],
-               "params": json.dumps({**cfg["fixed"], **final["params"]}, sort_keys=True),
-               "threshold": final["threshold"], "n_test": len(y_test),
-               "accuracy": accuracy_score(y_test, pred),
-               "precision": precision_score(y_test, pred, zero_division=0),
-               "recall": recall_score(y_test, pred, zero_division=0),
-               "f1": f1_score(y_test, pred, zero_division=0),
-               "ap": average_precision_score(y_test, proba), "roc_auc": roc_auc_score(y_test, proba),
-               "log_loss": log_loss(y_test, proba), "tn": int(tn), "fp": int(fp), "fn": int(fn),
-               "tp": int(tp), "git_commit": git_commit(), "seed": cfg["fixed"]["random_state"]}
+    scored = {"model": MODEL_LABEL, "config_id": final["config_id"],
+              "params": json.dumps({**cfg["fixed"], **final["params"]}, sort_keys=True),
+              "threshold": final["threshold"], "n_test": len(y_test),
+              **metrics.classification_metrics(y_test, proba, final["threshold"]),
+              "git_commit": git_commit(), "seed": cfg["fixed"]["random_state"]}
     output_dir.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame([metrics], columns=TEST_METRIC_COLUMNS).to_csv(metrics_path, index=False)
-    return metrics
+    pd.DataFrame([scored], columns=TEST_METRIC_COLUMNS).to_csv(metrics_path, index=False)
+    return scored
 
 
 # --------------------------------------------------------------------------
 # Notebook tables
 # --------------------------------------------------------------------------
-
-def _mean_se(group: pd.DataFrame, column: str) -> tuple[float, float]:
-    return group[column].mean(), group[column].std(ddof=1) / np.sqrt(len(group))
-
 
 def validation_curve_table(folds: pd.DataFrame, rounds: list[str], param: str) -> pd.DataFrame:
     """Train/valid AP (mean, SE over fold rows) per value of `param`, variant scheme, given rounds."""
@@ -765,8 +661,8 @@ def validation_curve_table(folds: pd.DataFrame, rounds: list[str], param: str) -
         raise ValueError(f"more than one config_id shares a {param} value: filter the other parameters first")
     out = []
     for value, group in rows.groupby("value", sort=True):
-        train_mean, train_se = _mean_se(group, "train_ap")
-        valid_mean, valid_se = _mean_se(group, "valid_ap")
+        train_mean, train_se = metrics.mean_se(group["train_ap"])
+        valid_mean, valid_se = metrics.mean_se(group["valid_ap"])
         out.append({"value": value, "train_ap_mean": train_mean, "train_ap_se": train_se,
                     "valid_ap_mean": valid_mean, "valid_ap_se": valid_se, "gap_mean": group["gap"].mean()})
     return pd.DataFrame(out, columns=["value", "train_ap_mean", "train_ap_se", "valid_ap_mean",
@@ -778,8 +674,8 @@ def tree_curve_table(curves: pd.DataFrame, config_id: str, scheme: str = "varian
     rows = curves[(curves["config_id"] == config_id) & (curves["scheme"] == scheme)]
     out = []
     for n_trees, group in rows.groupby("n_trees", sort=True):
-        train_mean, train_se = _mean_se(group, "train_ap")
-        valid_mean, valid_se = _mean_se(group, "valid_ap")
+        train_mean, train_se = metrics.mean_se(group["train_ap"])
+        valid_mean, valid_se = metrics.mean_se(group["valid_ap"])
         out.append({"n_trees": n_trees, "train_ap_mean": train_mean, "train_ap_se": train_se,
                     "valid_ap_mean": valid_mean, "valid_ap_se": valid_se})
     return pd.DataFrame(out, columns=["n_trees", "train_ap_mean", "train_ap_se", "valid_ap_mean",
@@ -802,7 +698,7 @@ def _freeze_command(config_path: Path, output_dir: Path) -> None:
     if outcome.status != "done":
         sys.exit(f"cv is not finished (status {outcome.status}): commit new rounds and rerun cv first")
     oof = out_of_fold_proba(cfg, outcome.selected_params, X, y, folds["variant_fold"])
-    threshold = f1_max_threshold(np.asarray(y), oof)
+    threshold = metrics.f1_max_threshold(np.asarray(y), oof)
     summary = pd.read_csv(Path(output_dir) / "cv_summary.csv")
     row = summary[(summary["config_id"] == outcome.selected_id) & (summary["scheme"] == "variant")].iloc[0]
     freeze(cfg, config_path, outcome.selected_id, outcome.selected_params,
