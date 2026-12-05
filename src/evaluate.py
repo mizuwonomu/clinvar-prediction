@@ -395,6 +395,10 @@ def freeze_selected(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, out
                            "and rerun cv first")
     oof = out_of_fold_proba(cfg, outcome.selected_params, X, y, folds["variant_fold"])
     threshold = metrics.f1_max_threshold(np.asarray(y), oof)
+    # kept for the PR-curve and confusion-matrix figures, so they never refit the model
+    pd.DataFrame({"source_row": np.asarray(X.index), "variant_fold": np.asarray(folds["variant_fold"]),
+                  "y": np.asarray(y), "proba": oof}).to_csv(Path(output_dir) / "oof_predictions.csv",
+                                                             index=False)
     summary = pd.read_csv(Path(output_dir) / "cv_summary.csv")
     row = summary[(summary["config_id"] == outcome.selected_id)
                   & (summary["scheme"] == "variant")].iloc[0]

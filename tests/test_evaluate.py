@@ -449,6 +449,28 @@ class RunCvGuardTests(unittest.TestCase):
             self.assertIsNone(gb.load_config(config_path)["final"])
 
 
+    def test_freeze_selected_saves_out_of_fold_predictions(self):
+        params = gb.load_config(support.FIXTURE)["baseline"]
+        done = ev.CvOutcome("done", gb.config_id(params), params, gb.config_id(params), [], [])
+        X = pd.DataFrame({"a": [0.0, 1.0, 2.0, 3.0]}, index=pd.Index([10, 11, 12, 13], name="source_row"))
+        y = pd.Series([0, 1, 0, 1], index=X.index, name="CLASS")
+        folds = pd.DataFrame({"variant_fold": [1, 2, 1, 2]}, index=X.index)
+        proba = np.array([0.1, 0.8, 0.4, 0.35])
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path, out = Path(tmp) / "config.yaml", Path(tmp) / "out"
+            shutil.copy(support.FIXTURE, config_path)
+            out.mkdir()
+            pd.DataFrame([{"config_id": done.selected_id, "scheme": "variant", "valid_ap_mean": 0.5,
+                           "valid_ap_se": 0.01}]).to_csv(out / "cv_summary.csv", index=False)
+            with mock.patch.object(ev, "run_cv", return_value=done), \
+                    mock.patch.object(ev, "out_of_fold_proba", return_value=proba):
+                ev.freeze_selected(gb.load_config(config_path), config_path, X, y, folds, out)
+            saved = pd.read_csv(out / "oof_predictions.csv")
+        self.assertEqual(saved.columns.tolist(), ["source_row", "variant_fold", "y", "proba"])
+        self.assertEqual(saved["source_row"].tolist(), [10, 11, 12, 13])
+        self.assertEqual(saved["variant_fold"].tolist(), [1, 2, 1, 2])
+        np.testing.assert_allclose(saved["proba"], proba)
+
 class LogHandlingTests(unittest.TestCase):
     def test_write_skipped_dedupes_on_round_param_side_keeping_first(self):
         note = {"round": "complexity", "param": "num_leaves", "side": "high", "new_configs": 4}
