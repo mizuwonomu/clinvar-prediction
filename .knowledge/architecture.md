@@ -17,7 +17,7 @@
 | Module | Owner | Branch | Location |
 |---|---|---|---|
 | Preprocessing and feature study (clean data, folds, LR/RF input sets) | Dương | `HDuong` | Existing scripts and output folders in `clinvar/` |
-| Gradient Boosting (LightGBM) | Sơn | `son-feat/gradient-boosting` | Notes in `.knowledge/gradient_boosting.md`; code planned in `src/gradient_boosting.py` and `configs/gradient_boosting.yaml` |
+| Gradient Boosting (LightGBM) | Sơn | `son-feat/gradient-boosting` | Notes in `.knowledge/gradient_boosting.md`; code in the package `src/gradient_boosting/` (tests in `tests/gradient_boosting/`), config `configs/gradient_boosting.yaml` |
 | Logistic Regression | Not recorded in the repo | — | — |
 | Random Forest | Not recorded in the repo | — | — |
 | Feature reviews (Vy, Thảo) | Vy, Thảo (documents kept outside the repo, linked from `clinvar/feature_study/vy_thao/DOI_CHIEU.md`) | — | `clinvar/feature_study/vy_thao/` holds the cross-check outputs |

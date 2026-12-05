@@ -1,7 +1,7 @@
 """LightGBM model family: config, model definition and data loading.
 
 The config grammar (including the rounds and their candidates) is interpreted here. Scoring and
-selection live in `src.metrics` and `src.evaluate`.
+selection live in `src.gradient_boosting.metrics` and `src.gradient_boosting.evaluate`.
 """
 from __future__ import annotations
 

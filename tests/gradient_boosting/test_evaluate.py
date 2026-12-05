@@ -12,10 +12,10 @@ import pandas as pd
 from lightgbm import LGBMClassifier
 from sklearn.datasets import make_classification
 
-import support
-from src import evaluate as ev
-from src import gradient_boosting as gb
-from src import metrics
+from src.gradient_boosting import evaluate as ev
+from src.gradient_boosting import model as gb
+from src.gradient_boosting import metrics
+from . import support
 
 
 class TreeScoringTests(unittest.TestCase):

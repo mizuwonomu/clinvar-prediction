@@ -1,7 +1,7 @@
 """Shared figure tables and every plotting function of the LightGBM module.
 
 Shared tables:
-- `cv_summary.csv` comes from `metrics.summarize`; selection (`src.evaluate`) and the variant/gene
+- `cv_summary.csv` comes from `metrics.summarize`; selection (`src.gradient_boosting.evaluate`) and the variant/gene
   figure read the same table.
 - `validation_curve_table` and `tree_curve_table` are defined here and feed the validation-curve and
   tree-curve figures (and nothing else).
@@ -21,9 +21,9 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import precision_recall_curve, roc_curve
 
-from src import evaluate
-from src import gradient_boosting as gb
-from src import metrics
+from src.gradient_boosting import evaluate
+from src.gradient_boosting import model as gb
+from src.gradient_boosting import metrics
 
 
 def validation_curve_table(folds: pd.DataFrame, rounds: list[str], param: str) -> pd.DataFrame:

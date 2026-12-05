@@ -10,8 +10,8 @@ import warnings
 import numpy as np
 import pandas as pd
 
-import support
-from src import gradient_boosting as gb
+from src.gradient_boosting import model as gb
+from . import support
 
 with warnings.catch_warnings():
     # matplotlib's font parser calls a pyparsing name that pyparsing deprecated; not our code
@@ -21,7 +21,7 @@ with warnings.catch_warnings():
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    from src import visualization as viz
+    from src.gradient_boosting import visualization as viz
 
 
 class NotebookTableTests(unittest.TestCase):

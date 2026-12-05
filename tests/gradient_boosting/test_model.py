@@ -4,8 +4,8 @@ from pathlib import Path
 
 import numpy as np
 
-import support
-from src import gradient_boosting as gb
+from src.gradient_boosting import model as gb
+from . import support
 
 
 class ConfigTests(unittest.TestCase):

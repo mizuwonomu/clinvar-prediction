@@ -1,7 +1,7 @@
 """Evaluation metrics and selection rules for the LightGBM module (no fitting, no I/O).
 
 Shared tables: `summarize` builds the per-config summary (cv_summary) from the fold log. The
-tolerance rule in `src.evaluate` selects from it and `src.visualization` draws from it, so both
+tolerance rule in `src.gradient_boosting.evaluate` selects from it and `src.gradient_boosting.visualization` draws from it, so both
 read the same numbers.
 """
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """Tree-count scoring, resumable CV runner, the edge rule for new rounds and the final stages.
 
 Dependency direction: gradient_boosting (config, model, data) <- metrics <- evaluate. The CV logs
-(cv_folds, tree_curves, cv_summary, report_only*) are written here; src.visualization reads them.
+(cv_folds, tree_curves, cv_summary, report_only*) are written here; src.gradient_boosting.visualization reads them.
 """
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from src import gradient_boosting as gb
-from src import metrics
+from src.gradient_boosting import model as gb
+from src.gradient_boosting import metrics
 from src.paths import FEATURE_RETAINED, ROOT
 
 # Log formats

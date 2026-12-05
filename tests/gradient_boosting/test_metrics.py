@@ -5,8 +5,8 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from src import gradient_boosting as gb
-from src import metrics
+from src.gradient_boosting import model as gb
+from src.gradient_boosting import metrics
 
 
 class ClassificationMetricsTests(unittest.TestCase):
