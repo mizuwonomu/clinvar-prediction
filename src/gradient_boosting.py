@@ -225,21 +225,21 @@ def fit_fold(cfg: dict, params: dict, X_tr, y_tr, X_va, y_va,
     model = pipe["model"]
     y_tr, y_va = np.asarray(y_tr), np.asarray(y_va)
 
-    def proba(Xt, k):
-        return model.predict_proba(Xt, num_iteration=k)[:, 1]
-
-    curve = [{"n_trees": k,
-              "train_ap": average_precision_score(y_tr, proba(Xt_tr, k)),
-              "valid_ap": average_precision_score(y_va, proba(Xt_va, k))}
-             for k in curve_points(curve_max, step)]
-    scores = {}
-    for k in score_at:
-        p_tr, p_va = proba(Xt_tr, k), proba(Xt_va, k)
-        scores[k] = {"train_ap": average_precision_score(y_tr, p_tr),
-                     "valid_ap": average_precision_score(y_va, p_va),
-                     "valid_logloss": log_loss(y_va, p_va),
-                     "valid_roc_auc": roc_auc_score(y_va, p_va),
-                     "valid_proba": p_va}
+    points = curve_points(curve_max, step)
+    curve_by_k, scores = {}, {}
+    for k in sorted(set(points) | set(score_at)):
+        p_tr = model.predict_proba(Xt_tr, num_iteration=k)[:, 1]
+        p_va = model.predict_proba(Xt_va, num_iteration=k)[:, 1]
+        train_ap = average_precision_score(y_tr, p_tr)
+        valid_ap = average_precision_score(y_va, p_va)
+        if k in points:
+            curve_by_k[k] = {"n_trees": k, "train_ap": train_ap, "valid_ap": valid_ap}
+        if k in score_at:
+            scores[k] = {"train_ap": train_ap, "valid_ap": valid_ap,
+                         "valid_logloss": log_loss(y_va, p_va),
+                         "valid_roc_auc": roc_auc_score(y_va, p_va),
+                         "valid_proba": p_va}
+    curve = [curve_by_k[k] for k in points]
     return {"fit_seconds": fit_seconds, "curve": curve, "scores": scores}
 
 

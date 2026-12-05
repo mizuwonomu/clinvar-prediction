@@ -146,10 +146,23 @@ class TreeScoringTests(unittest.TestCase):
         self.assertEqual([row["n_trees"] for row in out["curve"]], [50, 100])
         self.assertEqual(sorted(out["scores"]), [30, 100])
         self.assertEqual(out["scores"][100]["valid_ap"], out["curve"][1]["valid_ap"])
+        self.assertEqual(out["scores"][100]["train_ap"], out["curve"][1]["train_ap"])
         self.assertEqual(out["scores"][30]["valid_proba"].shape, (150,))
         with self.assertRaisesRegex(ValueError, "curve_max"):
             gb.fit_fold(self.cfg, self.cfg["baseline"], X[tr], y[tr], X[va], y[va],
                         curve_max=100, step=50, score_at=[101])
+
+    def test_fit_fold_predicts_once_per_tree_count_and_side(self):
+        X_full, y_full = gb.load_train(self.cfg)[:2]
+        X = X_full.sample(600, random_state=42)
+        y = y_full.loc[X.index]
+        tr, va = np.arange(600) < 450, np.arange(600) >= 450
+        with mock.patch.object(LGBMClassifier, "predict_proba", autospec=True,
+                               side_effect=LGBMClassifier.predict_proba) as spy:
+            gb.fit_fold(self.cfg, self.cfg["baseline"], X[tr], y[tr], X[va], y[va],
+                        curve_max=100, step=50, score_at=[30, 100])
+        # tree counts {30, 50, 100}, each scored once on train and once on valid
+        self.assertEqual(spy.call_count, 6)
 
 
 class SelectionTests(unittest.TestCase):
