@@ -82,6 +82,23 @@ Two facts found while implementing the CV runner differ from what the spec assum
 
 Decided by Sơn after the first three CV rounds. In the complexity round AP moved only along `num_leaves` (about 0.013 from 15 to 63 leaves at 200 trees, best at the 63 edge, with validation log loss and ROC-AUC improving the same way), while `min_child_samples` moved AP by at most 0.002 at every leaf count. So the `min_child_samples` expansion was dropped from the config before it ran, and `num_leaves` keeps its declared steps (127, then 255) at 200 trees. With the cap at 60 the remaining rounds would have left about 4 configurations, so the second `num_leaves` step and any later expansion would have been skipped; the cap was removed (`selection.budget: null`) so that every pre-declared step can run. The grid and the expansion steps are still the ones committed before the first CV run, so the bound on the number of configurations is now the declared steps, not a total. The trade-off is the one contract §4.3 warns about: each extra configuration on the same 5 folds makes the winner's CV score slightly more optimistic, which the report states next to the final count. Note that the train/validation AP gap grows with more leaves (about 0.06 at 15 leaves, 0.11 at 31, 0.20 at 63, at 200 trees), so the expansion is justified by validation AP, log loss and ROC-AUC, not by a narrowing gap.
 
+### Frozen configuration and results (2026-12-05)
+
+- **Final = the baseline:** preprocessing A, 200 trees, 31 leaves, `min_child_samples` 20, `subsample` 1.0, `colsample_bytree` 1.0, `reg_lambda` 0, `is_unbalance` false, `learning_rate` 0.05. Frozen in commit `61fb75e`; F1-max threshold 0.2835 from out-of-fold predictions.
+- **CV (`variant_fold`):** AP 0.5082 ± 0.0034 (prevalence π = 0.2521), ROC-AUC 0.779, log loss 0.467; 55 configurations, 165 fits. The tuned path ended at 63 leaves, 150 trees, `min_child_samples` 100, `subsample` 0.6, `colsample_bytree` 0.8, `reg_lambda` 10 with AP 0.5076: −0.0005 and 3/5 fold wins against the baseline, so the contract kept the baseline.
+- **`gene_fold`:** AP 0.4628 ± 0.0046, ROC-AUC 0.747, lower in every fold although fold prevalence stays 0.24–0.27: part of the skill is gene-specific pattern that does not carry to unseen genes.
+- **Test, scored once:** AP 0.5176, ROC-AUC 0.7815, log loss 0.4655; at the threshold precision 0.455, recall 0.691, F1 0.548, accuracy 0.713 (TN 7,025, FP 2,726, FN 1,015, TP 2,272). Close to the out-of-fold values (AP 0.508, precision 0.453, recall 0.704, F1 0.551), so CV did not overstate the model.
+- **Report-only:** B 0.5035 against A 0.5082 at the final config; `learning_rate` 0.1 peaks at 0.5076 (200 trees), 0.02 reaches 0.5116 at 1,150 trees, within one SE of 0.05 at 200 trees for about six times the trees.
+
+### Lessons from tuning (2026-12-05)
+
+- **The hyperparameter surface is a plateau.** Excluding under-fitted tree counts, the 55 configurations span 0.498–0.511 AP with an interquartile range of 0.0027, while the baseline alone varies 0.501–0.519 across folds (SD 0.0076). The fold matters more than the configuration; the limit is the information in the 24 inputs and the noisy label, not the estimator.
+- **Leaves and trees substitute for each other.** 15 leaves × 1,000 trees, 31 × 500 and 63 × 200 all reach about 0.508–0.511; more leaves peak earlier and fall faster. `min_child_samples` moved AP by at most 0.002.
+- **A large train–validation gap did not mean worse validation AP.** From 200 to 1,000 trees train AP rose 0.62 → 0.83 while validation AP stayed 0.506–0.510; extra trees memorise noise that barely changes the ranking AP measures. Choose on validation AP, not on the gap.
+- **Sequential tolerance rounds drift.** Each round picks the simplest config within max(SE, 0.002) of the round's best, comparing only with the config entering the round; small within-noise losses add up (0.5112 best in `complexity`, 0.5063 after `reg_lambda`). The final baseline check stops this from reaching the frozen model, but it explains why tuning returned the baseline.
+- **The best of many configs is optimistic.** The top CV score (0.5112) is the maximum over 55 noisy estimates and would likely shrink on new data; the +0.002 / 4-of-5-wins rule is what guards against picking it.
+- **Shrinkage plus a fixed tree count already regularises boosting,** so row/column sampling and `reg_lambda` on top traded bias for variance with no net AP gain. More AP has to come from new information (features), not from tuning.
+
 ## Considered alternatives
 
 | Alternative | Outcome and reason |
