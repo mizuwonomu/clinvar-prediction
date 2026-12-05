@@ -88,6 +88,13 @@ rounds:
       high:
       - [2]
       - [3]
+- name: num_leaves_recheck_expand_num_leaves_high_1
+  extends: num_leaves_recheck
+  reason: 'Quy tắc mép: tốt nhất ở mép high của num_leaves (63)'
+  rule: tolerance
+  expansion: {param: num_leaves, side: high, step: 1}
+  params:
+    num_leaves: [127]
 - name: n_estimators_recheck
   reason: Kiểm tra lại số cây quanh giá trị đã chọn vì độ phức tạp và lấy mẫu đã đổi; đơn vị mở rộng là số cây
   rule: tolerance
