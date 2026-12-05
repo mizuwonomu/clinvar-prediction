@@ -132,4 +132,9 @@ report_only:
   learning_rates:
   - {learning_rate: 0.1, curve_max: 1000}
   - {learning_rate: 0.02, curve_max: 2500}
-final: null
+final:
+  config_id: preprocessing=A,n_estimators=200,num_leaves=31,min_child_samples=20,subsample=1.0,colsample_bytree=1.0,reg_lambda=0.0,is_unbalance=false
+  params: {preprocessing: A, n_estimators: 200, num_leaves: 31, min_child_samples: 20, subsample: 1.0, colsample_bytree: 1.0, reg_lambda: 0.0, is_unbalance: false}
+  threshold: 0.2835334570237061
+  cv_ap: 0.5081711864850859
+  cv_ap_se: 0.0033999356266057
