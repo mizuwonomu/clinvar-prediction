@@ -181,17 +181,23 @@ def plot_complexity_tree_curves(cfg: dict, folds: pd.DataFrame, curves: pd.DataF
     if not complexity_rounds:
         return None
     varied, pool = round_group(cfg, folds[folds["scheme"] == "variant"], complexity_rounds[0])
-    fig, ax = plt.subplots(figsize=(7, 4.5))
-    for cid, group in pool.groupby("config_id"):
-        params = tuned_params(group["params"].iloc[0])
+    # first varied parameter -> colour, second -> line style, so no two configs share a look
+    entries = [(tuned_params(group["params"].iloc[0]), cid) for cid, group in pool.groupby("config_id")]
+    axis_values = [sorted({params[k] for params, _ in entries}) for k in varied]
+    colours = plt.get_cmap("viridis")(np.linspace(0, 0.9, len(axis_values[0])))
+    styles = ["-", "--", "-.", ":", (0, (5, 1)), (0, (1, 1))]
+    fig, ax = plt.subplots(figsize=(9, 4.8))
+    for params, cid in sorted(entries, key=lambda e: tuple(e[0][k] for k in varied)):
         table = tree_curve_table(curves, cid)
-        ax.plot(table["n_trees"], table["valid_ap_mean"],
+        colour = colours[axis_values[0].index(params[varied[0]])]
+        style = styles[axis_values[1].index(params[varied[1]]) % len(styles)] if len(varied) > 1 else "-"
+        ax.plot(table["n_trees"], table["valid_ap_mean"], color=colour, linestyle=style,
                 label=", ".join(f"{k}={params[k]}" for k in varied))
-    ax.axvline(chosen_trees, color="k", linestyle="--")
+    ax.axvline(chosen_trees, color="k", linestyle="--", linewidth=0.8)
     ax.set_xlabel("số cây")
     ax.set_ylabel("valid AP")
-    ax.set_title("vòng complexity")
-    ax.legend(fontsize=7)
+    ax.set_title("vòng complexity (màu: num_leaves, nét: min_child_samples)")
+    ax.legend(fontsize=7, loc="center left", bbox_to_anchor=(1.01, 0.5))
     return _save(fig, figures_dir, "tree_curves_complexity.png")
 
 
