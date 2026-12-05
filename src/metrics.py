@@ -56,10 +56,10 @@ def summarize(folds: pd.DataFrame, baseline_id: str) -> pd.DataFrame:
         row = {"model": group["model"].iloc[0], "config_id": cid, "params": group["params"].iloc[0],
                "round": group["round"].iloc[0], "scheme": scheme, "folds": n}
         for metric in SUMMARY_METRICS:
-            std = group[metric].std(ddof=1)
-            row[f"{metric}_mean"] = group[metric].mean()
-            row[f"{metric}_std"] = std
-            row[f"{metric}_se"] = std / np.sqrt(n)
+            mean, se = mean_se(group[metric])
+            row[f"{metric}_mean"] = mean
+            row[f"{metric}_std"] = group[metric].std(ddof=1)
+            row[f"{metric}_se"] = se
         rows.append(row)
     summary = pd.DataFrame(rows)
 
