@@ -6,7 +6,6 @@ selection live in `src.metrics` and `src.evaluate`.
 from __future__ import annotations
 
 import itertools
-import json
 from pathlib import Path
 
 import joblib
@@ -19,7 +18,6 @@ from sklearn.base import clone
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer
 
-from src import metrics  # only for the notebook tables below
 from src.paths import CONFIGS, FEATURE_RETAINED
 from study_retained import read_model_inputs  # also provides RareConsequence for unpickling
 
@@ -189,7 +187,7 @@ def build_pipeline(cfg: dict, params: dict, n_trees: int) -> Pipeline:
     return Pipeline([("preprocess", build_preprocessor(params["preprocessing"], cfg["input_set"])), ("model", model)])
 
 
-def _relative_values(spec: dict, center: int, steps: list) -> list[int]:
+def relative_values(spec: dict, center: int, steps: list) -> list[int]:
     """Convert declared steps (ladder indices or tree offsets) into absolute values near `center`."""
     if "ladder" in spec:
         ladder = spec["ladder"]
@@ -211,34 +209,5 @@ def round_candidates(rnd: dict, current: dict) -> list[dict]:
     out = []
     for key, spec in rnd["relative"].items():
         steps = spec["steps"] if "ladder" in spec else spec["offsets"]
-        out += [{**current, key: value} for value in _relative_values(spec, current[key], steps)]
+        out += [{**current, key: value} for value in relative_values(spec, current[key], steps)]
     return out
-
-
-def validation_curve_table(folds: pd.DataFrame, rounds: list[str], param: str) -> pd.DataFrame:
-    """Train/valid AP (mean, SE over fold rows) per value of `param`, variant scheme, given rounds."""
-    rows = folds[(folds["scheme"] == "variant") & folds["round"].isin(rounds)].copy()
-    rows["value"] = [json.loads(text)[param] for text in rows["params"]]
-    if (rows.groupby("value")["config_id"].nunique() > 1).any():
-        raise ValueError(f"more than one config_id shares a {param} value: filter the other parameters first")
-    out = []
-    for value, group in rows.groupby("value", sort=True):
-        train_mean, train_se = metrics.mean_se(group["train_ap"])
-        valid_mean, valid_se = metrics.mean_se(group["valid_ap"])
-        out.append({"value": value, "train_ap_mean": train_mean, "train_ap_se": train_se,
-                    "valid_ap_mean": valid_mean, "valid_ap_se": valid_se, "gap_mean": group["gap"].mean()})
-    return pd.DataFrame(out, columns=["value", "train_ap_mean", "train_ap_se", "valid_ap_mean",
-                                      "valid_ap_se", "gap_mean"])
-
-
-def tree_curve_table(curves: pd.DataFrame, config_id: str, scheme: str = "variant") -> pd.DataFrame:
-    """Train/valid AP (mean, SE over folds) at each logged tree count of one config."""
-    rows = curves[(curves["config_id"] == config_id) & (curves["scheme"] == scheme)]
-    out = []
-    for n_trees, group in rows.groupby("n_trees", sort=True):
-        train_mean, train_se = metrics.mean_se(group["train_ap"])
-        valid_mean, valid_se = metrics.mean_se(group["valid_ap"])
-        out.append({"n_trees": n_trees, "train_ap_mean": train_mean, "train_ap_se": train_se,
-                    "valid_ap_mean": valid_mean, "valid_ap_se": valid_se})
-    return pd.DataFrame(out, columns=["n_trees", "train_ap_mean", "train_ap_se", "valid_ap_mean",
-                                      "valid_ap_se"])

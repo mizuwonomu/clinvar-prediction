@@ -137,7 +137,7 @@ def propose_expansions(cfg: dict, group: str, pool: pd.DataFrame, current: dict,
                 continue
             if "relative" in root:
                 spec = root["relative"][p]
-                values = gb._relative_values(spec, current[p], sides[side][k])
+                values = gb.relative_values(spec, current[p], sides[side][k])
                 if not values:
                     continue
                 new_params = {p: values}
