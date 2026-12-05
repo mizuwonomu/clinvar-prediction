@@ -23,6 +23,13 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["fixed"]["random_state"], 42)
         self.assertEqual(len(gb.round_candidates(cfg["rounds"][0], cfg["baseline"])), 20)
 
+    def test_config_file_is_save_config_fixed_point(self):
+        real = gb.CONFIGS / "gradient_boosting.yaml"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "round_trip.yaml"
+            gb.save_config(gb.load_config(real), out)
+            self.assertEqual(out.read_bytes(), real.read_bytes())
+
     def test_rejects_subsample_without_freq(self):
         with self.assertRaisesRegex(ValueError, "subsample_freq"):
             gb.validate_params({"subsample_freq": 0}, {"subsample": 0.8})
