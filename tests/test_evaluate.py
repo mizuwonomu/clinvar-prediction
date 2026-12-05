@@ -1,3 +1,4 @@
+import copy
 import itertools
 import json
 import shutil
@@ -66,7 +67,11 @@ class TreeScoringTests(unittest.TestCase):
 
 class EdgeRuleTests(unittest.TestCase):
     def setUp(self):
-        self.cfg = gb.load_config()
+        # the declared grid: drop extension rounds the CV run has written into the live config,
+        # and pin a 60-config cap so the budget mechanism is tested whatever the live value is
+        self.cfg = copy.deepcopy(gb.load_config())
+        self.cfg["rounds"] = [r for r in self.cfg["rounds"] if "extends" not in r]
+        self.cfg["selection"]["budget"] = 60
         self.base = self.cfg["baseline"]
         names = [r["name"] for r in self.cfg["rounds"]]
         self.index = {name: names.index(name) for name in names}
@@ -188,15 +193,26 @@ class EdgeRuleTests(unittest.TestCase):
                                     "new_configs": 4, "projected_total": 62}])
 
     def test_simultaneous_expansions_are_budgeted_cumulatively(self):
-        # best at num_leaves=63 (high) and min_child_samples=20 (low): 4 + 3 new configs
-        pool = self.grid({"num_leaves": 63, "min_child_samples": 20},
+        # best at subsample=0.6 and colsample_bytree=0.5 (both low edges): 3 + 3 new configs;
+        # 47 used + 9 projected (reg_lambda 2, class_weight 1, rechecks 2 + 4) + 3 = 59 fits, + 3 more = 62
+        pool = self.grid({"subsample": 0.6, "colsample_bytree": 0.5},
+                         subsample=[1.0, 0.8, 0.6], colsample_bytree=[1.0, 0.8, 0.5])
+        used47 = {f"dummy-{i}" for i in range(47)}
+        new, skipped = ev.propose_expansions(self.cfg, "sampling", pool, self.base,
+                                             used47, self.index["reg_lambda"])
+        self.assertEqual([r["name"] for r in new], ["sampling_expand_subsample_low_1"])
+        self.assertEqual(skipped, [{"round": "sampling", "param": "colsample_bytree",
+                                    "side": "low", "new_configs": 3, "projected_total": 62}])
+
+    def test_no_budget_cap_when_budget_is_null(self):
+        self.cfg["selection"]["budget"] = None
+        pool = self.grid({"num_leaves": 63, "min_child_samples": 50},
                          num_leaves=[15, 31, 63], min_child_samples=[20, 50, 100, 200])
-        used54 = {f"dummy-{i}" for i in range(54)}
+        used58 = {f"dummy-{i}" for i in range(58)}
         new, skipped = ev.propose_expansions(self.cfg, "complexity", pool, self.base,
-                                             used54, len(self.cfg["rounds"]))
+                                             used58, len(self.cfg["rounds"]))
         self.assertEqual([r["name"] for r in new], ["complexity_expand_num_leaves_high_1"])
-        self.assertEqual(skipped, [{"round": "complexity", "param": "min_child_samples",
-                                    "side": "low", "new_configs": 3, "projected_total": 61}])
+        self.assertEqual(skipped, [])
 
     def test_num_leaves_recheck_expands_in_ladder_steps_from_recheck_center(self):
         pool = self.pool([({"num_leaves": 15}, 0.5), ({"num_leaves": 31}, 0.5), ({"num_leaves": 63}, 0.6)])

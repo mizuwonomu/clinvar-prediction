@@ -114,7 +114,8 @@ def propose_expansions(cfg: dict, group: str, pool: pd.DataFrame, current: dict,
                        used_ids: set[str], next_index: int) -> tuple[list[dict], list[dict]]:
     """Edge rule: new rounds when the best config of the group sits at the edge of a tried range.
 
-    `current` is the choice entering the group. Returns (new rounds, skipped-for-budget notes)."""
+    `current` is the choice entering the group; `selection.budget: null` means no cap.
+    Returns (new rounds, skipped-for-budget notes)."""
     root = next(r for r in cfg["rounds"] if r["name"] == group)
     members = group_rounds(cfg, group)
     params = [json.loads(p) for p in pool["params"]]
@@ -151,7 +152,7 @@ def propose_expansions(cfg: dict, group: str, pool: pd.DataFrame, current: dict,
                    "params": new_params}
             fresh = _new_config_ids(rnd, current, used_ids) - accepted
             total = base_total + len(accepted) + len(fresh)
-            if total > budget:
+            if budget is not None and total > budget:
                 skipped.append({"round": group, "param": p, "side": side,
                                 "new_configs": len(fresh), "projected_total": total})
             else:
@@ -292,9 +293,10 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
                     todo.append((cid, params, rnd["name"]))
             if todo:
                 n_after = len(logged_ids("variant") | {cid for cid, _, _ in todo})
-                if n_after > cfg["selection"]["budget"]:
+                budget = cfg["selection"]["budget"]
+                if budget is not None and n_after > budget:
                     raise RuntimeError(f"round {rnd['name']}: {n_after} variant configurations would "
-                                       f"exceed the budget of {cfg['selection']['budget']}")
+                                       f"exceed the budget of {budget}")
                 new_folds, new_curves = evaluate(cfg, todo, X, y, folds["variant_fold"], "variant", commit)
                 log, curves = _append(log, new_folds), _append(curves, new_curves)
             flush()
