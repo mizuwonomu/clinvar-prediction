@@ -22,7 +22,7 @@ rounds:
   params:
     preprocessing: [A, B]
 - name: complexity
-  reason: Lưới độ phức tạp cây gồm num_leaves và min_child_samples; chọn cấu hình đơn giản nhất trong vùng dung sai
+  reason: Lưới độ phức tạp cây gồm num_leaves và min_child_samples; chọn cấu hình đơn giản nhất trong vùng dung sai; chỉ mở rộng num_leaves vì min_child_samples gần như không đổi AP (chênh ≤ 0.002)
   rule: tolerance
   params:
     num_leaves: [15, 31, 63]
@@ -35,13 +35,6 @@ rounds:
       high:
       - [127]
       - [255]
-    min_child_samples:
-      low:
-      - [10]
-      - [5]
-      high:
-      - [500]
-      - [1000]
 - name: complexity_expand_num_leaves_high_1
   extends: complexity
   reason: 'Quy tắc mép: tốt nhất ở mép high của num_leaves (63)'
@@ -50,14 +43,6 @@ rounds:
   params:
     num_leaves: [127]
     min_child_samples: [20, 50, 100, 200]
-- name: complexity_expand_min_child_samples_low_1
-  extends: complexity
-  reason: 'Quy tắc mép: tốt nhất ở mép low của min_child_samples (20)'
-  rule: tolerance
-  expansion: {param: min_child_samples, side: low, step: 1}
-  params:
-    num_leaves: [15, 31, 63]
-    min_child_samples: [10]
 - name: sampling
   reason: Lấy mẫu hàng và cột để giảm phương sai; subsample và colsample_bytree chỉ mở rộng phía thấp vì 1.0 là biên trên
   rule: tolerance
@@ -127,7 +112,7 @@ simplicity_order:
   colsample_bytree: ascending
   reg_lambda: descending
   is_unbalance: [false, true]
-selection: {tolerance_floor: 0.002, min_gain_over_baseline: 0.002, min_folds_up_vs_baseline: 4, budget: 60}
+selection: {tolerance_floor: 0.002, min_gain_over_baseline: 0.002, min_folds_up_vs_baseline: 4, budget: null}
 report_only:
   preprocessing: [A, B]
   learning_rates:
