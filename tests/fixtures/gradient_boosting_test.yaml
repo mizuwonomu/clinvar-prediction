@@ -9,16 +9,32 @@ rounds:
   reason: Vòng thử nghiệm số cây
   rule: tolerance
   curve_step: 50
-  params: {n_estimators: [50, 100]}
+  params:
+    n_estimators: [50, 100]
 - name: preprocessing
   reason: Vòng thử nghiệm tiền xử lý
   rule: must_beat_current
-  params: {preprocessing: [A, B]}
+  params:
+    preprocessing: [A, B]
 - name: complexity
   reason: Vòng thử nghiệm độ phức tạp
   rule: tolerance
-  params: {num_leaves: [15, 31], min_child_samples: [20, 50]}
-simplicity_order: {n_estimators: ascending, preprocessing: [A, B], num_leaves: ascending, min_child_samples: descending, subsample: ascending, colsample_bytree: ascending, reg_lambda: descending, is_unbalance: [false, true]}
-selection: {tolerance_floor: 0.002, min_gain_over_baseline: 0.002, min_folds_up_vs_baseline: 4, budget: 60}
-report_only: {preprocessing: [A, B], learning_rates: [{learning_rate: 0.1, curve_max: 100}, {learning_rate: 0.02, curve_max: 100}]}
+  params:
+    num_leaves: [15, 31]
+    min_child_samples: [20, 50]
+simplicity_order:
+  n_estimators: ascending
+  preprocessing: [A, B]
+  num_leaves: ascending
+  min_child_samples: descending
+  subsample: ascending
+  colsample_bytree: ascending
+  reg_lambda: descending
+  is_unbalance: [false, true]
+selection: {tolerance_floor: 0.002, min_gain_over_baseline: 0.002, min_folds_up_vs_baseline: 2, budget: 60}
+report_only:
+  preprocessing: [A, B]
+  learning_rates:
+  - {learning_rate: 0.1, curve_max: 100}
+  - {learning_rate: 0.02, curve_max: 100}
 final: null

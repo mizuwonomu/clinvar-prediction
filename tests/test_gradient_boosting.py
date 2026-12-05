@@ -583,6 +583,8 @@ class SmokeTests(unittest.TestCase):
         self.assertFalse(v[["train_ap", "valid_ap", "gap", "valid_logloss", "valid_roc_auc"]]
                          .isna().any().any())
         g = folds[folds.scheme == "gene"]
+        self.assertNotEqual(out.selected_id, out.baseline_id)
+        self.assertEqual(len(g), 2 * 2)  # baseline + selected configs x 2 folds
         self.assertEqual(set(g.config_id), {out.baseline_id, out.selected_id})
         self.assertEqual(set(g["round"]), {"gene_diagnostic"})
         curves = pd.read_csv(tmp / "tree_curves.csv")
