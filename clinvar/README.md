@@ -1,161 +1,64 @@
-# Tiền xử lý ClinVar Conflicting
+# Dữ liệu và tiền xử lý ClinVar
 
-Báo cáo cuối trình bày các đặc trưng được chọn cho Logistic Regression và Random Forest. [PDF](clinvar_feature_report.pdf) · [Word](clinvar_feature_report.docx) · [Markdown và bảng số liệu](feature_retained/BAO_CAO.md)
+Bộ dữ liệu dùng để dự đoán **mâu thuẫn trong đánh giá biến thể**. Nhãn `CLASS = 1` cho biết bộ dữ liệu ghi nhận mâu thuẫn qua trường `CLNSIGCONF`. Mỗi hàng có mã `source_row` để đối chiếu dữ liệu, nhãn và khóa biến thể với [CSV nguồn](source/clinvar_conflicting.csv).
 
-| Công việc | Tệp |
-|---|---|
-| Đối chiếu kế hoạch chọn đặc trưng và bộ cơ sở | [Kế hoạch](feature_selection_plan.md) · [Báo cáo tiền xử lý ban đầu](baseline_preprocessing_report.md) |
-| Kiểm tra độ phủ chú giải và tạo heatmap | [audit_feature_coverage.py](audit_feature_coverage.py), chạy qua lệnh `python feature_study.py audit` |
-| Thử nghiệm cách biểu diễn AF và cờ có CADD | [evaluate_af_and_cadd.py](evaluate_af_and_cadd.py), thêm `--gene` để kiểm tra cấu hình log AF và cờ 0 trên gene chưa gặp |
-| Xuất từ điển cột, bảng quyết định và số liệu kiểm tra | [feature_documentation.py](feature_documentation.py), được gọi từ [study_retained.py](study_retained.py) |
-| Tái tạo báo cáo Markdown từ kết quả đã lưu | [retained_publication.py](retained_publication.py) |
-| Thử riêng mút tọa độ và đánh giá ngưỡng F1 trên train | [study_endpoints.py](study_endpoints.py) |
-| Xuất dự đoán ngoài fold, phân tích lỗi và kiểm tra vị trí mới | [study_oof.py](study_oof.py) |
+## Chọn dữ liệu cho mô hình
 
-Tên tệp Python và tài liệu mới dùng chữ thường với dấu gạch dưới (`snake_case`). Tên lớp mô hình, cột dữ liệu và tệp chuẩn như `README.md` theo quy ước của công cụ tương ứng.
+| Mô hình | Bộ dữ liệu | Cách dùng |
+|---|---|---|
+| Logistic Regression | [LogisticRegression](feature_retained/LogisticRegression/) | 56 đặc trưng sau biến đổi, chuẩn hóa các cột số. Dùng 52.150 dòng train và 13.038 dòng test. |
+| Random Forest | [RandomForest](feature_retained/RandomForest/) | 53 đặc trưng sau biến đổi, giữ thang đo của các cột số. Dùng cùng hàng và nhãn với Logistic Regression. |
 
-## Cài đặt và chạy
+Với hai mô hình phân loại, [feature_retained](feature_retained/) chứa bảng sạch `clean_{train,test}.csv`, nhãn `y_{train,test}.csv` và khóa biến thể `ids_{train,test}.csv`. Xem [cấu hình đã chọn](feature_retained/selected.json), [từ điển cột](feature_retained/column_dictionary.csv) và [quyết định cho 46 trường gốc](feature_retained/QUYET_DINH_46_COT.md).
 
-Dùng Python 3.13.3 để tái lập môi trường đã kiểm chứng. Chạy các lệnh từ thư mục `clinvar`.
+Trong mỗi thư mục mô hình phân loại, `input_columns.json` lưu thứ tự cột đầu vào. `preprocessor.joblib` chứa bộ biến đổi đã fit trên train và `feature_names.json` lưu tên các cột sau biến đổi. Ví dụ sau nạp bảng đầu vào cùng nhãn theo mã dòng. Chạy từ thư mục `clinvar`.
+
+```python
+from pathlib import Path
+
+import joblib
+import pandas as pd
+from study_retained import read_model_inputs
+
+root = Path("feature_retained")
+model = "LogisticRegression"  # Hoặc "RandomForest"
+X = read_model_inputs(root, model, "train")
+y = pd.read_csv(root / "y_train.csv", index_col="source_row")["CLASS"]
+pd.testing.assert_index_equal(X.index, y.index)
+matrix = joblib.load(root / model / "preprocessor.joblib").transform(X)
+```
+
+Khi chọn siêu tham số, dùng [các fold đã chia trên train](feature_retained/fold_assignments.csv) và fit lại bộ tiền xử lý trên phần huấn luyện của từng fold.
+
+## Kiểm tra ngưỡng chọn đặc trưng cho báo cáo cuối kỳ
+
+Ở bước chọn bộ đặc trưng cuối, ngưỡng 0,002 yêu cầu AP trung bình tăng ít nhất 0,2 điểm phần trăm so với bộ mốc 24 cột. Nhóm dùng mức này để giới hạn việc thêm đặc trưng khi lợi ích nhỏ. Để kiểm tra quyết định đó, nhóm tính lại trên năm fold của tập train, thử mười ngưỡng từ 0,001 đến 0,010 với bước 0,001. Tại mỗi ngưỡng, cấu hình cần tăng AP ở ít nhất bốn fold khi chia theo biến thể. Giới hạn suy giảm AP trung bình vẫn là 0,002 cho từng tổ hợp cách chia (biến thể, gene) và nhóm đánh giá (toàn bộ, missense).
+
+| Mô hình | Cấu hình đứng đầu ở cả 10 ngưỡng | ΔAP so với bộ mốc | Fold tăng | Khoảng tin cậy 95% cho ΔAP | p sau hiệu chỉnh Holm |
+|---|---|---:|---:|---|---:|
+| Logistic Regression | `af_log+af_zero+consequence_rare` | +0,07869 | 5/5 | [0,06669; 0,09069] | 0,00102 |
+| Random Forest | `consequence_rare` | +0,01106 | 5/5 | [0,00613; 0,01600] | 0,05425 |
+
+Từ 0,001 đến 0,009, có ba cấu hình Logistic Regression và hai cấu hình Random Forest đạt tiêu chí. Ở 0,010, Random Forest còn một cấu hình đạt. Bộ đứng đầu của cả hai mô hình vẫn giữ nguyên. Vì vậy nhóm giữ 0,002 để nhất quán với quy trình ban đầu. Các kết quả cũng tương thích với những ngưỡng khác trong khoảng đã khảo sát.
+
+Kiểm định t ghép cặp hai phía so sánh ΔAP với 0 trên năm fold theo biến thể, có điều chỉnh sai số chuẩn do các tập huấn luyện chồng lấp. Khoảng tin cậy trong bảng tính riêng cho từng so sánh. Giá trị p được điều chỉnh theo Holm trên 20 so sánh cấu hình–mô hình. Ở mức 5%, bằng chứng cải thiện rõ hơn với Logistic Regression. Với Random Forest, AP tăng ở cả năm fold nhưng p sau hiệu chỉnh là 0,05425. Đây là phân tích thăm dò trên cùng một lần chia train dùng để chọn đặc trưng. [Phương pháp hiệu chỉnh](https://scikit-learn.org/stable/auto_examples/model_selection/plot_grid_search_stats.html)
+
+Hai điều kiện còn lại kiểm soát hai rủi ro khác nhau. Yêu cầu 4/5 fold tăng giúp tránh chọn một cấu hình nhờ một fold đặc biệt thuận lợi. Giới hạn giảm AP 0,002 bảo vệ kết quả khi chuyển sang gene chưa gặp và ở nhóm missense. Ví dụ, thêm `CHROM` cho Logistic Regression làm AP toàn tập tăng 0,01015 khi chia theo biến thể, nhưng giảm 0,01070 khi chia theo gene. Ngược lại, nhóm đặc trưng tọa độ tăng ở 4/5 fold nhưng chỉ tăng trung bình 0,00077, dưới cả mức 0,001.
+
+Giữ mức tăng tối thiểu ở 0,002, nhóm thử lần lượt giới hạn suy giảm 0,001, 0,002, 0,005 và 0,010. Trong một phép thử riêng, nhóm giữ giới hạn suy giảm ở 0,002 và yêu cầu 3/5, 4/5 hoặc 5/5 fold tăng. Hai mô hình giữ cùng cấu hình ở cả sáu trường hợp phân biệt. Các phép thử này cho biết mức độ phụ thuộc của quyết định vào từng điều kiện khi các điều kiện khác được giữ cố định.
+
+Chạy `python feature_thresholds.py` trong thư mục `clinvar` để xem từng phép so sánh. Chạy `python retained_publication.py` để sinh bản báo cáo đầy đủ vào `feature_retained/BAO_CAO.md`. Số liệu đầu vào nằm trong [bảng kết quả từng fold](feature_retained/cv_folds.csv).
+
+## Tái tạo và kiểm tra
+
+Dùng Python 3.13.3. Từ thư mục `clinvar`, chạy các lệnh sau để cài môi trường, kiểm tra pipeline và tái tạo hai bộ dữ liệu mốc vào thư mục mới.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -B -m unittest discover -q
 .\.venv\Scripts\python.exe preprocess.py --input source/clinvar_conflicting.csv --output data_rerun
 .\.venv\Scripts\python.exe preprocess.py --input source/clinvar_conflicting.csv --output data_multihot_rerun --consequence-encoding multihot
-.\.venv\Scripts\python.exe -B -m unittest -v test_preprocess
 ```
 
-`source/clinvar_conflicting.csv` là CSV gốc. `data/` chứa kết quả one-hot mặc định với 64 cột sau biến đổi. `data_multihot/` chứa kết quả multi-hot với 42 cột và cùng cách chia, thứ tự dòng và nhãn. Dùng hai thư mục đầu ra riêng khi chạy lại để tiện đối chiếu.
-
-Mặc định, one-hot dùng cả chuỗi `Consequence` làm một mức, kể cả khi chuỗi chứa `&`. Multi-hot tách theo `&`, bỏ khoảng trắng quanh mỗi thành phần, bỏ thành phần rỗng và chỉ đánh dấu mỗi hệ quả một lần trong một ô. Từ vựng học từ tập dùng để fit và xếp theo thứ tự từ điển. Hệ quả chưa thấy được bỏ qua. Nếu ô có cả hệ quả đã thấy và chưa thấy thì chỉ đánh dấu các hệ quả đã thấy. Ô thiếu hoặc chỉ có thành phần rỗng bật cột `consequence__Consequence_missing` cố định. Cột này có sẵn kể cả khi train có đủ dữ liệu.
-
-| Tệp trong mỗi thư mục kết quả | Nội dung |
-|---|---|
-| `X_{train,test}.csv` | Tám đặc trưng đã làm sạch, trước điền thiếu, mã hóa và chuẩn hóa |
-| `y_{train,test}.csv` | `CLASS` theo `source_row`. Lớp 1 có `CLNSIGCONF` khác null, lớp 0 không ghi nhận mâu thuẫn theo tiêu chí của bộ dữ liệu |
-| `ids_{train,test}.csv` | Khóa biến thể và bốn trường cấu thành khóa |
-| `scaled_{train,test}.npz` | Ma trận thưa CSR có chuẩn hóa cột số cho Logistic Regression và K-means |
-| `unscaled_{train,test}.npz` | Ma trận thưa CSR giữ thang đo cột số cho Random Forest |
-| `source_rows_{train,test}.npy` | Mã truy vết theo đúng thứ tự hàng của cả hai ma trận |
-| `preprocessor_{scaled,unscaled}.joblib` | Pipeline đã fit trên train. Dùng với các phiên bản trong `requirements.txt` |
-| `feature_names_{scaled,unscaled}.json` | Tên cột theo vị trí trong ma trận |
-| `raw_column_profile.csv`, `excluded_rows.csv`, `report.json` | Hồ sơ cột gốc, các dòng bị loại và kết quả kiểm tra |
-
-`source_row` bắt đầu từ 1 và đếm bản ghi dữ liệu trong CSV sau tiêu đề. Dùng `load_split` để giữ mã dòng làm index và kiểm tra cấu trúc CSV, nhãn, khóa biến thể và thứ tự X, y, IDs. Ô trống trong X trước biến đổi được đọc là giá trị thiếu. Các cột số phải đọc được dưới dạng số và không có giá trị vô hạn. `load_matrix` kiểm tra kích thước, giá trị hữu hạn, tên cột và mã dòng đối chiếu với cùng bộ CSV. Các hàm nạp báo tên tệp và tập `train` hoặc `test` nếu kiểm tra thất bại.
-
-## Nạp dữ liệu cho từng mô hình
-
-```python
-from sklearn.cluster import KMeans
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.linear_model import LogisticRegression
-from preprocess import load_matrix, load_split
-
-data = "data"  # Đổi thành "data_multihot" để dùng multi-hot.
-_, y_train, ids_train = load_split(data, "train")
-_, y_test, ids_test = load_split(data, "test")
-
-X_train_scaled, rows_train = load_matrix(data, "train", scaled=True)
-X_test_scaled, rows_test = load_matrix(data, "test", scaled=True)
-assert (rows_train == y_train.index.to_numpy()).all()
-assert (rows_test == y_test.index.to_numpy()).all()
-
-lr = LogisticRegression(max_iter=1000, random_state=42)
-lr.fit(X_train_scaled, y_train)
-lr_predictions = lr.predict(X_test_scaled)
-
-X_train_rf, _ = load_matrix(data, "train", scaled=False)
-X_test_rf, _ = load_matrix(data, "test", scaled=False)
-rf = RandomForestClassifier(random_state=42)
-rf.fit(X_train_rf, y_train)
-rf_predictions = rf.predict(X_test_rf)
-
-# k=3 là ví dụ sử dụng. Chọn k bằng dữ liệu train.
-kmeans = KMeans(n_clusters=3, n_init=10, random_state=42)
-kmeans.fit(X_train_scaled)
-clusters_test = kmeans.predict(X_test_scaled)
-```
-
-K-means chỉ nhận ma trận X. Sau khi fit, có thể ghép cụm với `CLASS` qua `source_row` để mô tả thành phần từng cụm. Mã cụm do thuật toán gán.
-
-Để biến đổi dữ liệu cùng cấu trúc tám cột đã làm sạch, nạp pipeline bằng `joblib.load` và gọi `.transform(X)`. Chạy từ thư mục `clinvar`, hoặc đặt thư mục đó trong `PYTHONPATH` để Python tìm thấy `consequence_encoder.py` khi nạp pipeline multi-hot. Hàm `clean` trong mã nguồn mô tả các quy tắc xử lý đầu vào gốc.
-
-## Cross-validation theo biến thể
-
-Với Logistic Regression và Random Forest, dùng X trước biến đổi và bọc bộ tiền xử lý chưa fit cùng mô hình. Mỗi fold tính lại trung vị, danh mục và hệ số chuẩn hóa trên phần huấn luyện của fold.
-
-```python
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import StratifiedGroupKFold, cross_val_score
-from sklearn.pipeline import Pipeline
-from preprocess import load_split, make_preprocessor
-
-X, y, ids = load_split("data", "train")
-mode = "onehot"  # Hoặc "multihot".
-cv = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42)
-models = [
-    (True, LogisticRegression(max_iter=1000, random_state=42)),
-    (False, RandomForestClassifier(random_state=42)),
-]
-for scaled, model in models:
-    pipe = Pipeline([
-        ("prep", make_preprocessor(scale_numeric=scaled, consequence_encoding=mode)),
-        ("model", model),
-    ])
-    scores = cross_val_score(
-        pipe, X, y, groups=ids["variant_id"], cv=cv,
-        scoring="average_precision", error_score="raise",
-    )
-    print(type(model).__name__, scores)
-```
-
-Nếu đánh giá K-means theo fold, dùng `GroupKFold` với `variant_id` và `Pipeline([("prep", make_preprocessor(consequence_encoding=mode)), ("model", KMeans(...))])`. Gọi `fit` chỉ với X của phần huấn luyện mỗi fold. Dành tập test cho lần đánh giá sau khi chọn cấu hình.
-
-Xem [báo cáo quyết định và xác minh](baseline_preprocessing_report.md) để biết kết quả khảo sát và kiểm tra.
-
-## Đặc trưng bổ sung cho CLASS=1
-
-[Báo cáo thí nghiệm](feature_study/KET_QUA.md) có bảng quyết định 46 cột, hai heatmap trên train, so sánh 5 fold và kết quả test. Hai baseline nằm trong `data/` và `data_multihot/`. Bộ mở rộng đã khóa nằm trong `feature_study/pipeline/`, gồm CSV đầu vào, nhãn, mã dòng, ma trận CSR và các tệp joblib.
-
-Để tái lập trên train, dùng một thư mục kết quả mới.
-
-```powershell
-python feature_study.py audit --out feature_study_repro
-python feature_study.py cv --out feature_study_repro
-```
-
-Hai lệnh trên tạo heatmap trước khi so sánh và ghi cấu hình cùng ngưỡng đã khóa vào `locked.json`. Kết quả test đã có trong thư mục báo cáo. Lệnh `python feature_study.py holdout --out <thư_mục>` dành cho thư mục có cấu hình đã khóa và chưa có kết quả test.
-
-Ví dụ nạp mô hình đã xuất và dự đoán trên các cột đã chuẩn bị. Áp ngưỡng `thresholds_oof_f1.selected.RandomForest` trong `locked.json` nếu cần chuyển xác suất thành nhãn nhị phân.
-
-```python
-import joblib
-import pandas as pd
-
-X = pd.read_csv("feature_study/pipeline/X_train.csv", index_col="source_row",
-                float_precision="round_trip")
-model = joblib.load("feature_study/pipeline/model_RandomForest.joblib")
-probability = model.predict_proba(X)[:, 1]
-```
-
-## Bảng sạch trước nội suy và bộ đầu vào theo mô hình
-
-Chạy `python study_retained.py` trong thư mục `clinvar` để xuất vào `feature_retained/`. Có thể truyền `--out` để chọn thư mục khác. Lệnh dùng lại source_row, nhãn và fold đã chốt, chọn đặc trưng bằng CV trên train và dùng test để xuất ma trận đầu vào. [Báo cáo và tệp bàn giao](feature_retained/BAO_CAO.md)
-
-Sau khi có bộ đầu vào đã khóa, chạy `python study_endpoints.py` để so sánh cách xử lý từng mút tọa độ và đánh giá ngưỡng F1 bằng CV lồng trên train. Chạy `python retained_publication.py` để đưa các kết quả đó vào báo cáo. [Kết quả theo fold](feature_retained/endpoint_review/cv_folds.csv) · [AP, ngưỡng và F1](feature_retained/endpoint_review/operating_metrics.csv)
-
-Chạy `python study_oof.py` từ thư mục `clinvar` sau khi đã có các bảng mốc ngưỡng. Lệnh đọc hai cấu hình khóa, xuất dự đoán từng dòng theo biến thể và theo vị trí CHROM + POS, rồi đọc lại các CSV để đối chiếu AP và F1. Dùng `python retained_publication.py` để cập nhật báo cáo và `python -B -m unittest -q` để kiểm tra. [Dự đoán từng biến thể](feature_retained/endpoint_review/oof_predictions.csv) · [Lỗi theo nhóm](feature_retained/endpoint_review/error_by_subgroup.csv) · [So sánh hai cách chia](feature_retained/endpoint_review/cv_by_split_comparison.csv)
-
-Bảng sạch lưu cả mút tọa độ đã biết của khoảng thiếu một đầu. Với mô hình giữ cách biểu diễn cũ, hàm nạp áp lại quy tắc tọa độ của bộ mốc. Đọc cùng danh sách cột và preprocessor đã xuất.
-
-```python
-import joblib
-from study_retained import read_model_inputs
-
-model = "LogisticRegression"
-X = read_model_inputs("feature_retained", model, "train")
-preprocessor = joblib.load(f"feature_retained/{model}/preprocessor.joblib")
-matrix = preprocessor.transform(X)
-```
+[study_retained.py](study_retained.py) dùng các bộ mốc trong `data/`, `data_multihot/`, `feature_study/pipeline/`, [cấu hình mốc](feature_study/locked.json) và các bảng kết quả theo fold để tái tạo bảng sạch và bộ đầu vào cho hai mô hình phân loại. Chạy `.\.venv\Scripts\python.exe study_retained.py --out feature_retained_rerun` để xuất sang thư mục riêng. Hai bảng [holdout_metrics.csv](feature_study/holdout_metrics.csv) và [holdout_threshold_metrics.csv](feature_study/holdout_threshold_metrics.csv) ghi nhận lần đánh giá trước trên test. Hai bảng này chấm cấu hình mốc `combined_without_mc` trong locked.json, không phải bộ đặc trưng cuối trong feature_retained/selected.json, nên không dùng làm điểm test của mô hình cuối.
