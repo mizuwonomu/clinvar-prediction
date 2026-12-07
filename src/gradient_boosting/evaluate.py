@@ -440,8 +440,10 @@ def final_fit_and_test(cfg: dict, config_path: Path, output_dir: Path, checkpoin
     require_final_committed(cfg, config_path)
     output_dir, checkpoint_dir = Path(output_dir), Path(checkpoint_dir)
     metrics_path = output_dir / "test_metrics.csv"
-    if metrics_path.exists():
-        raise FileExistsError(f"{metrics_path} exists: the test set is used only once")
+    predictions_path = output_dir / "test_predictions.csv"
+    for path in (metrics_path, predictions_path):
+        if path.exists():
+            raise FileExistsError(f"{path} exists: the test set is used only once")
 
     final = cfg["final"]
     X, y, _ = gb.load_train(cfg, feature_dir)
@@ -460,4 +462,7 @@ def final_fit_and_test(cfg: dict, config_path: Path, output_dir: Path, checkpoin
               "git_commit": git_commit(), "seed": cfg["fixed"]["random_state"]}
     output_dir.mkdir(parents=True, exist_ok=True)
     pd.DataFrame([scored], columns=TEST_METRIC_COLUMNS).to_csv(metrics_path, index=False)
+    # kept for the test PR/ROC figure, so it never reloads the model or rereads the test inputs
+    pd.DataFrame({"source_row": np.asarray(X_test.index), "y": np.asarray(y_test),
+                  "proba": proba}).to_csv(predictions_path, index=False)
     return scored

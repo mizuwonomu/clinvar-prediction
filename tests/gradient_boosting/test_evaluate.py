@@ -275,6 +275,12 @@ class FinalStageTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             ev.final_fit_and_test(cfg, self.config_path, self.tmp, self.tmp)
 
+    def test_test_stage_refuses_when_only_predictions_exist(self):
+        cfg = self.with_final()
+        (self.tmp / "test_predictions.csv").write_text("source_row,y,proba\n")
+        with self.assertRaisesRegex(FileExistsError, "test_predictions.csv"):
+            ev.final_fit_and_test(cfg, self.config_path, self.tmp, self.tmp)
+
     def test_report_only_refuses_without_final(self):
         with self.assertRaisesRegex(ValueError, "final"):
             ev.run_report_only(self.cfg, self.config_path, None, None, None, self.tmp)

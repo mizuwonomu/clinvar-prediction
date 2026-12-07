@@ -147,13 +147,20 @@ class PlotSmokeTests(unittest.TestCase):
 
     def test_pr_roc_and_confusion_plots_write_their_pngs(self):
         oof = pd.DataFrame({"y": [0, 0, 1, 1, 0, 1], "proba": [0.1, 0.4, 0.35, 0.8, 0.2, 0.9]})
-        test_metrics = pd.DataFrame([{"threshold": 0.35, "tn": 50, "fp": 10, "fn": 5, "tp": 15}])
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
             out = Path(tmp) / "figures"
             viz.plot_oof_curves_and_confusion(oof, 0.35, out)
-            viz.plot_test_confusion(test_metrics, out)
+            fig = viz.plot_test_curves_and_confusion(oof, 0.35, out)
             self.assertEqual(sorted(path.name for path in out.glob("*.png")),
-                             ["oof_pr_roc_confusion.png", "test_confusion.png"])
+                             ["oof_pr_roc_confusion.png", "test_pr_roc_confusion.png"])
+        # ranking 0.9(1), 0.8(1), 0.4(0), 0.35(1): AP = (1 + 1 + 3/4) / 3; ROC-AUC = 8/9 (one swapped pair)
+        # threshold 0.35 -> tp 3, fp 1, fn 0, tn 2
+        ax_pr, ax_roc, ax_cm = fig.axes
+        self.assertIn(f"Test, AP = {(1 + 1 + 3 / 4) / 3:.4f}", ax_pr.get_legend_handles_labels()[1])
+        self.assertIn(f"Test, ROC-AUC = {8 / 9:.4f}", ax_roc.get_legend_handles_labels()[1])
+        self.assertEqual([t.get_text() for t in ax_cm.texts],
+                         ["2\n(66.7%)", "1\n(33.3%)", "0\n(0.0%)", "3\n(100.0%)"])
+        self.assertEqual(ax_cm.get_title(), "Test tại ngưỡng 0.350")
 
     def test_all_validation_curves_has_one_panel_per_curve_plus_learning_rates(self):
         folds, _, _, selected = self.fold_frames()

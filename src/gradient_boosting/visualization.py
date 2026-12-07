@@ -346,10 +346,11 @@ def _confusion_ax(ax, counts: dict, title: str):
     ax.set_title(title)
 
 
-def plot_oof_curves_and_confusion(oof: pd.DataFrame, threshold: float, figures_dir: Path):
-    """Out-of-fold PR curve (area = AP) and ROC curve (area = ROC-AUC), both shaded, with the frozen
-    F1-max threshold marked, and the confusion matrix at that threshold."""
-    y, proba = oof["y"].to_numpy(), oof["proba"].to_numpy()
+def _plot_curves_and_confusion(predictions: pd.DataFrame, threshold: float, label: str, title: str,
+                               figures_dir: Path, name: str):
+    """PR curve (area = AP) and ROC curve (area = ROC-AUC), both shaded, with the frozen F1-max
+    threshold marked, and the confusion matrix at that threshold."""
+    y, proba = predictions["y"].to_numpy(), predictions["proba"].to_numpy()
     scored = metrics.classification_metrics(y, proba, threshold)
     prevalence = y.mean()
     precision, recall, _ = precision_recall_curve(y, proba)
@@ -357,7 +358,7 @@ def plot_oof_curves_and_confusion(oof: pd.DataFrame, threshold: float, figures_d
     fig, (ax_pr, ax_roc, ax_cm) = plt.subplots(1, 3, figsize=(16, 4.8))
 
     # AP is the step-wise sum of precision over recall increments, so draw and shade steps
-    ax_pr.step(recall, precision, where="post", label=f"OOF, AP = {scored['ap']:.4f}")
+    ax_pr.step(recall, precision, where="post", label=f"{label}, AP = {scored['ap']:.4f}")
     ax_pr.fill_between(recall, precision, step="post", alpha=0.25)
     ax_pr.axhline(prevalence, color="grey", linestyle=":", label=f"ngẫu nhiên: AP = π = {prevalence:.4f}")
     ax_pr.scatter([scored["recall"]], [scored["precision"]], color="red", zorder=3,
@@ -366,7 +367,7 @@ def plot_oof_curves_and_confusion(oof: pd.DataFrame, threshold: float, figures_d
     ax_pr.legend(loc="upper right")
 
     point_fpr = scored["fp"] / (scored["fp"] + scored["tn"])
-    ax_roc.plot(fpr, tpr, label=f"OOF, ROC-AUC = {scored['roc_auc']:.4f}")
+    ax_roc.plot(fpr, tpr, label=f"{label}, ROC-AUC = {scored['roc_auc']:.4f}")
     ax_roc.fill_between(fpr, tpr, alpha=0.25)
     ax_roc.plot([0, 1], [0, 1], color="grey", linestyle=":", label="ngẫu nhiên: AUC = 0.5")
     ax_roc.scatter([point_fpr], [scored["recall"]], color="red", zorder=3,
@@ -375,18 +376,21 @@ def plot_oof_curves_and_confusion(oof: pd.DataFrame, threshold: float, figures_d
                ylim=(0, 1.02), title="ROC")
     ax_roc.legend(loc="lower right")
 
-    _confusion_ax(ax_cm, scored, f"Out-of-fold tại ngưỡng {threshold:.3f}")
+    _confusion_ax(ax_cm, scored, f"{title} tại ngưỡng {threshold:.3f}")
     print(pd.Series({**scored, "prevalence": prevalence}).to_string())
-    return _save(fig, figures_dir, "oof_pr_roc_confusion.png")
+    return _save(fig, figures_dir, name)
 
 
-def plot_test_confusion(test_metrics: pd.DataFrame, figures_dir: Path):
-    """Confusion matrix of the one-time test scoring, from `test_metrics.csv`."""
-    row = test_metrics.iloc[0]
-    fig, ax = plt.subplots(figsize=(5.5, 4.5))
-    _confusion_ax(ax, {k: int(row[k]) for k in ("tn", "fp", "fn", "tp")},
-                  f"Test tại ngưỡng {row['threshold']:.3f}")
-    return _save(fig, figures_dir, "test_confusion.png")
+def plot_oof_curves_and_confusion(oof: pd.DataFrame, threshold: float, figures_dir: Path):
+    """Out-of-fold PR, ROC and confusion matrix at the frozen threshold."""
+    return _plot_curves_and_confusion(oof, threshold, "OOF", "Out-of-fold", figures_dir,
+                                      "oof_pr_roc_confusion.png")
+
+
+def plot_test_curves_and_confusion(test_predictions: pd.DataFrame, threshold: float, figures_dir: Path):
+    """Test PR, ROC and confusion matrix at the frozen threshold, from `test_predictions.csv`."""
+    return _plot_curves_and_confusion(test_predictions, threshold, "Test", "Test", figures_dir,
+                                      "test_pr_roc_confusion.png")
 
 
 THRESHOLD_METRICS = ["f1", "accuracy", "ap", "recall", "precision"]
