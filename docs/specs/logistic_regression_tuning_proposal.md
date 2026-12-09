@@ -6,6 +6,7 @@
 
 - Target là `CLASS = 1`; metric lựa chọn là Average Precision (AP).
 - Bộ đầu vào là `af_log+af_zero+consequence_rare`, gồm đúng 27 feature được khóa trong `clinvar/feature_retained/selected.json`.
+- Theo thống nhất mới nhất của nhóm, mô tả bộ đầu vào LR là **Feature Set của RF + các biến đổi AF `af_log` và `af_zero`**. Đối chiếu danh sách cột: ba AF thô trong bộ RF được thay bằng ba cột `log_AF` tương ứng, LR có thêm ba cột `zero_AF`; đây không phải phép cộng nguyên xi toàn bộ danh sách RF. Hai bộ không cần cùng số cột. Danh sách 27 feature LR đang khóa không đổi.
 - Dùng `variant_fold` hiện có với `PredefinedSplit(variant_fold - 1)`. Không tạo fold mới.
 - Solver chính thức là `liblinear`; solver không nằm trong grid tuning. Baseline gồm `C=1.0`, `penalty=l2`, `class_weight=None`, `max_iter=3000`, `random_state=42`.
 - Preprocessing nằm trong cùng `Pipeline` với estimator và chỉ được fit trên phần train của từng fold.

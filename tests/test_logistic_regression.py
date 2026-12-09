@@ -27,6 +27,7 @@ from src.logistic_regression import (
     _select_round,
     _config_id,
     evaluate_configuration,
+    fit_final_checkpoint,
     make_oof_predictions,
     save_official_results,
     select_f1_threshold,
@@ -365,6 +366,22 @@ class LogisticRegressionTuningTests(unittest.TestCase):
         round_names = [round_["name"] for round_ in saved_config["rounds"]]
         self.assertLess(round_names.index("C_search"), round_names.index("C_search_edge_1"))
         self.assertLess(round_names.index("C_search_edge_1"), round_names.index("penalty_search"))
+
+
+class LogisticRegressionCheckpointTests(unittest.TestCase):
+    def test_checkpoint_writer_refuses_to_overwrite_existing_artifact(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_dir = Path(temp_dir) / "logistic_regression"
+            output_dir.mkdir()
+            model_path = output_dir / "model.joblib"
+            model_path.write_bytes(b"preserve existing artifact")
+
+            with patch("src.logistic_regression.load_config") as load_config:
+                with self.assertRaises(FileExistsError):
+                    fit_final_checkpoint(output_dir)
+
+            self.assertEqual(model_path.read_bytes(), b"preserve existing artifact")
+            load_config.assert_not_called()
 
 
 if __name__ == "__main__":

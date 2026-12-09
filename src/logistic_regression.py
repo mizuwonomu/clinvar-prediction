@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+from importlib.metadata import version
 import json
+import platform
 import subprocess
 import time
 import warnings
@@ -11,6 +14,7 @@ from pathlib import Path
 from dataclasses import dataclass
 from hashlib import sha256
 
+import joblib
 import numpy as np
 import pandas as pd
 import yaml
@@ -494,6 +498,95 @@ def _new_pipeline(solver: str, params: dict):
     )
     preprocessor.steps.append(("model", estimator))
     return preprocessor
+
+
+def fit_final_checkpoint(output_dir: Path = ROOT / "checkpoints" / "logistic_regression"):
+    """Fit and persist the frozen LR Pipeline using training inputs only."""
+    output_dir = Path(output_dir)
+    model_path = output_dir / "model.joblib"
+    metadata_path = output_dir / "metadata.json"
+    if model_path.exists() or metadata_path.exists():
+        raise FileExistsError(
+            f"Refusing to overwrite an existing LR checkpoint: {output_dir}"
+        )
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise FileExistsError(
+            f"Refusing to write into a non-empty checkpoint directory: {output_dir}"
+        )
+
+    config = load_config()
+    final = config["final"]
+    if final is None:
+        raise ValueError("A frozen final configuration is required before checkpointing.")
+    expected = {
+        "C": 1.0,
+        "penalty": "l2",
+        "class_weight": None,
+        "max_iter": 3000,
+        "random_state": 42,
+        "solver": "liblinear",
+    }
+    if any(final.get(key) != value for key, value in expected.items()):
+        raise ValueError("Frozen LR configuration differs from the agreed final parameters.")
+
+    selection_path = RESULTS / "logistic_regression" / "model_selection.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    cv_summary = pd.read_csv(RESULTS / "logistic_regression" / "cv_summary.csv")
+    baseline_summary = cv_summary.loc[cv_summary["round"].eq("baseline")]
+    if len(baseline_summary) != 1:
+        raise ValueError("Expected exactly one official baseline row in cv_summary.csv.")
+    X, y, _ = load_training_data()
+    if len(X) != TRAIN_ROWS or not X.index.equals(y.index):
+        raise ValueError("Training inputs and labels do not satisfy the source_row contract.")
+    if X.columns.tolist() != json.loads(
+        (FEATURE_RETAINED / MODEL / "input_columns.json").read_text(encoding="utf-8")
+    ):
+        raise ValueError("Training feature order differs from the locked input column order.")
+
+    params = {key: final[key] for key in expected if key != "solver"}
+    pipeline = _new_pipeline(final["solver"], params)
+    pipeline.fit(X, y)
+
+    metadata = {
+        "model_name": MODEL,
+        "hyperparameters": final,
+        "feature_set_id": config["input_set"],
+        "feature_set_description": (
+            "Theo mô tả thống nhất của nhóm: Feature Set của RF + các biến đổi AF af_log và af_zero. "
+            "Trong danh sách cột, ba AF thô được thay bằng ba log_AF tương ứng; LR có thêm ba zero_AF."
+        ),
+        "input_columns": X.columns.tolist(),
+        "n_train_rows": int(len(X)),
+        "cv_mean_ap": float(baseline_summary.iloc[0]["mean_valid_ap"]),
+        "cv_ap_standard_error": float(baseline_summary.iloc[0]["se_valid_ap"]),
+        "oof_threshold": float(final["threshold"]),
+        "oof_f1": float(selection["selected_oof_f1"]),
+        "join_key": "source_row",
+        "fold_assignment_source": "clinvar/feature_retained/fold_assignments.csv:variant_fold",
+        "git_commit": current_git_commit(),
+        "source_code_sha256": sha256(Path(__file__).read_bytes()).hexdigest(),
+        "python_version_pin": (ROOT / ".python-version").read_text(encoding="utf-8").strip(),
+        "source_code_working_tree_modified": bool(subprocess.run(
+            ["git", "status", "--porcelain", "--", str(Path(__file__).resolve())],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        ).stdout.strip()),
+        "versions": {
+            "python": platform.python_version(),
+            "scikit_learn": version("scikit-learn"),
+            "numpy": version("numpy"),
+            "scipy": version("scipy"),
+            "joblib": version("joblib"),
+        },
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "artifact_path": str(model_path.relative_to(ROOT)),
+        "artifact_format": "joblib serialized scikit-learn Pipeline",
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    joblib.dump(pipeline, model_path, compress=3)
+    metadata_path.write_text(
+        json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return model_path, metadata_path
 
 
 def run_solver_comparison(X, y, variant_fold, config: dict, git_commit: str):
