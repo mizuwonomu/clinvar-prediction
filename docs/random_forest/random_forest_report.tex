@@ -1,0 +1,272 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=25mm]{geometry}
+\usepackage{fontspec}
+\IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}}{\setmainfont{DejaVu Serif}}
+\usepackage{graphicx,booktabs,tabularx,array,amsmath}
+\usepackage[table]{xcolor}
+\usepackage[colorlinks=true,allcolors=blue!55!black]{hyperref}
+\usepackage{url}
+\urlstyle{tt}
+\definecolor{navy}{HTML}{153858}
+\definecolor{pale}{HTML}{EDF4FA}
+\renewcommand{\contentsname}{Mục lục}
+\renewcommand{\refname}{Tài liệu tham khảo}
+\renewcommand{\figurename}{Hình}
+\renewcommand{\tablename}{Bảng}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.12}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\input{assets/metrics.tex}
+\begin{document}
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+\color{navy}
+\vspace*{17mm}
+{\large\sffamily BÁO CÁO CHUYÊN ĐỀ HỌC MÁY\par}
+\vspace{7mm}\hrule height 1.2pt\vspace{16mm}
+{\Huge\bfseries Random Forest cho\par}
+\vspace{2mm}
+{\Huge\bfseries ClinVar Conflicting\par}
+\vspace{6mm}
+{\Large Dự đoán mâu thuẫn trong phân loại biến thể\par}
+\vfill
+\begin{tabular}{@{}ll@{}}
+Tác giả phần Random Forest & \textbf{Phạm Trọng Toàn} \\
+Nhánh làm việc & \code{Random_Forest} \\
+Phiên bản khóa & \texttt{\FreezeCommit} \\
+Thời điểm cập nhật & 09/12/2026 \\
+\end{tabular}
+\vspace{16mm}
+\end{titlepage}
+\hypersetup{pageanchor=true}
+
+\tableofcontents
+\vspace{6mm}
+\section*{Tóm tắt}
+\addcontentsline{toc}{section}{Tóm tắt}
+Mô hình Random Forest xếp hạng các bản ghi theo khả năng có mâu thuẫn trong phân loại của các phòng xét nghiệm. Dữ liệu được nạp qua hợp đồng chung, với \TrainCount{} dòng train và \TestCount{} dòng hold-out. Mỗi lần fit dùng bộ tiền xử lý của nhóm, học riêng trong năm fold theo biến thể. Cấu hình cuối đạt Average Precision (AP) validation \FinalAP{} với sai số chuẩn \FinalSE{}. Trên hold-out đã được sử dụng trong các lần đánh giá trước, lần tái chạy sau khi khóa cấu hình đạt AP \TestAP{}, ROC-AUC \TestAUC{} và F1 \TestFOne{} tại ngưỡng \Threshold{}. Kết quả mô tả hiệu năng trên phép chia đã biết.
+\clearpage
+
+\section{Bài toán và phạm vi}
+Mỗi hàng của CSV là một bản ghi biến thể trong bộ ClinVar Conflicting. \code{CLASS=1} biểu thị có phân loại mâu thuẫn giữa các phòng xét nghiệm, được bộ dữ liệu gắn từ trường \code{CLNSIGCONF}; \code{CLASS=0} biểu thị phân loại nhất quán theo nhãn bộ dữ liệu. Đầu ra là xác suất lớp mâu thuẫn do rừng ước lượng. Xác suất này phục vụ xếp hạng trong bài toán phân loại mâu thuẫn và chưa được hiệu chỉnh cho một quần thể ngoài bộ dữ liệu. \cite{contract,data}
+
+Phạm vi RF gồm lắp pipeline, dò siêu tham số theo quy định chung, khóa và đánh giá mô hình, kiểm thử và báo cáo. Bảng sạch, schema đặc trưng, fold và hợp đồng metric là phần nhóm cung cấp. Bảng~\ref{tab:work} ghi bằng chứng Git cho từng phần.
+
+\section{Dữ liệu, phiên bản và phân chia}
+CSV Kaggle được lưu tại \path{clinvar/source/clinvar_conflicting.csv}, gồm 65.188 hàng và 46 trường. Pipeline dữ liệu tạo \code{source_row} theo số thứ tự hàng sau tiêu đề, chuẩn hóa khóa \code{CHROM, POS, REF, ALT} thành \code{variant_id} và tách nhãn ra file riêng. Báo cáo tiền xử lý hiện hành ghi 0 dòng bị loại và khóa biến thể duy nhất, nên \code{split_rows} dùng 80/20 phân tầng theo \code{CLASS} với seed 42. Các bảng sạch có 91 cột trước khi lấy schema RF, cộng chỉ mục \code{source_row}. \cite{data}
+
+\begin{center}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule Tập & Số dòng & Lớp 0 & Lớp 1 & Tỷ lệ dương \\ \midrule
+Train & \TrainCount & \TrainNegative & \TrainPositive & 25,21\% \\
+Hold-out & \TestCount & \TestNegative & \TestPositive & 25,21\% \\
+Tổng & 65188 & 48754 & 16434 & 25,21\% \\ \bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Đối chiếu master.} Nhánh RF trước tích hợp ở \code{a4080ca}; master tích hợp ở
+\begin{center}\texttt{d3e6929fcc7a155ecee8e799fb2a0e2e06c1395d}.\end{center}
+Commit \code{319d7b5} đưa bộ handoff \code{feature_retained} vào lịch sử, gồm schema theo từng mô hình. Trên master, \code{6db6eba} thêm replay ngưỡng chọn đặc trưng trên các fold train và tham số hóa \code{qualified}. \code{9c3c3bc} bổ sung căn cứ trong báo cáo và \code{b5da9e9} dọn tài liệu, kết quả cũ và K-means. So sánh blob giữa \code{a4080ca} và master cho CSV gốc, bảng sạch, nhãn, ID, fold, từ điển cột, bộ đã chọn và thư mục đầu vào RF đều trùng. Vì vậy số hàng, nhãn, schema đầu vào và phép chia trên đây áp dụng cho cả hai bản so sánh. Lần sửa nhìn thấy liên quan đến cách kiểm tra và trình bày lựa chọn đặc trưng, còn thay đổi cách encoding RF đến từ việc sửa module để dùng đúng bộ biến đổi đã bàn giao.
+
+\textbf{Kiểm soát rò rỉ.} \code{variant_fold} chia train thành năm validation fold, mỗi fold 10.430 dòng, phần fit tương ứng 41.720 dòng. Không có biến thể xuất hiện ở hai phía của fold. \code{gene_fold} dùng nhóm \code{SYMBOL} và khóa \code{unknown:variant_id} khi thiếu gene, chỉ dùng đo độ bền. Train và hold-out có 0 \code{source_row} và \TestVariantsShared{} biến thể trùng, nhưng chia sẻ \TestGenesShared{} gene có tên. Hold-out này vì vậy đo khả năng trên biến thể khác trong cùng nguồn dữ liệu, với khả năng gặp lại gene. Các trường định danh, nhãn và thông tin dùng để tạo nhãn nằm ngoài đầu vào RF.
+
+\begin{center}
+\small
+\begin{tabular}{@{}rrrr@{}}
+\toprule Gene fold & Dòng train & Dòng validation & Dương validation \\ \midrule
+\GeneRows
+\bottomrule
+\end{tabular}
+\end{center}
+\clearpage
+
+\section{Từ CSV đến dự đoán}
+\begin{figure}[htbp]
+\centering
+\fcolorbox{navy}{pale}{\begin{minipage}{.92\linewidth}
+\raggedright
+CSV gốc $\rightarrow$ chuẩn hóa khóa và tách nhãn $\rightarrow$ bảng sạch và năm fold cố định\par
+\hspace{4mm}$\rightarrow$ \code{read_model_inputs} chọn đúng \InputWidth{} cột theo thứ tự\par
+\hspace{4mm}$\rightarrow$ fit bộ biến đổi trên phần train của fold $\rightarrow$ vector mã hóa\par
+\hspace{4mm}$\rightarrow$ Random Forest $\rightarrow$ $p(\mathrm{CLASS}=1)$ $\rightarrow$ so với ngưỡng
+\end{minipage}}
+\caption{Luồng xử lý và điểm áp dụng ngưỡng. Khi fit cuối, dùng toàn bộ train.}
+\label{fig:pipeline}
+\end{figure}
+
+\begin{table}[htbp]
+\small
+\caption{Schema của đầu vào RF và cách biến đổi}
+\label{tab:features}
+\begin{tabularx}{\linewidth}{@{}p{26mm}Y Y@{}}
+\toprule Nhóm & Cột đầu vào & Phép biến đổi khi fit \\ \midrule
+Tần số allele (3) & \code{AF_ESP}, \code{AF_EXAC}, \code{AF_TGP} &
+Giữ thang số gốc. Điền ô thiếu bằng median của phần train. \\
+Điểm (2) & \code{CADD_RAW}, \code{LoFtool} &
+Median trên train. Bộ của nhóm dùng CADD dạng raw. \\
+Vị trí (10) & \code{EXON} và \code{INTRON} mỗi nhóm có \code{index}, \code{total}, \code{fraction}; \code{CDS_position} và \code{Protein_position} mỗi nhóm có \code{start}, \code{span} &
+Phân tích các chuỗi vị trí ở bảng sạch; loader đặt \code{start} về thiếu khi trạng thái là \code{partial}. Điền median, giữ cột toàn thiếu với giá trị 0. \\
+Phân loại (4) & \code{CLNVC}, \code{IMPACT}, \code{BIOTYPE}, \code{transcript_region} &
+Thiếu được gán \code{__MISSING__}; one-hot các mức thấy khi fit. Mức chưa gặp cho toàn 0 trong nhóm cột tương ứng. \\
+Cờ hiện diện (4) & \code{has_LoFtool}, \code{has_SIFT}, \code{has_PolyPhen}, \code{has_BLOSUM62} &
+Chuyển thẳng các cờ 0/1 có sẵn từ bảng sạch. \\
+Hệ quả (1) & \code{Consequence} &
+\code{RareConsequence} tách ở dấu \code{&}, khử trùng trong một hàng. Mỗi thuật ngữ có ít nhất 50 hàng train có cột riêng. Cột riêng cho thuật ngữ hiếm hoặc chưa gặp, và một cột cho giá trị thiếu. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Đầu vào có \InputWidth{} cột và pipeline fit trên toàn train sinh \EncodedWidth{} cột theo đúng \path{clinvar/feature_retained/RandomForest/feature_names.json}: 15 số, 18 mức phân loại, 4 cờ, 14 thuật ngữ và 2 cột dự phòng. Độ rộng trong năm variant fold của cấu hình cuối lần lượt là \FoldWidths. Số mức được học lại theo fold. Fit lại bộ biến đổi của module cũ ở commit \code{a4080ca} trên chính tập train cho 94 cột từ cùng 24 đầu vào. Mã cũ one-hot nguyên chuỗi hệ quả, điền mode cho phân loại và thêm cờ thiếu theo imputer số. Số 53 mô tả handoff của nhóm và pipeline đang dùng sau cập nhật. Không dùng các ma trận NPZ đã fit trên cả train để chạy CV. Các bước xác định ở \code{configuration} trong \path{clinvar/study_retained.py}, \code{make_preprocessor} trong \path{clinvar/preprocess.py} và \code{RareConsequence} trong \path{clinvar/consequence_encoder.py}. \cite{data}
+\clearpage
+
+\section{Nguyên lý Random Forest}
+Ở mỗi nút, cây xét cách chia theo giá trị số và chọn cách giảm nhiều nhất độ hỗn tạp Gini có trọng số. Với tỷ lệ trọng số $p_k$ của lớp $k$, $G(t)=1-\sum_k p_k^2$. Lợi ích tại nút là $G(t)-w_LG(L)/w_t-w_RG(R)/w_t$, với $w$ là tổng trọng số mẫu. Ví dụ, nút có hai dương và hai âm thì $G=0{,}5$. Chia thành hai lá thuần, mỗi lá hai mẫu, làm Gini giảm 0,5 khi các mẫu có trọng số bằng nhau. Cấu hình đặt \code{criterion: gini}; \code{class_weight: balanced} làm mẫu lớp hiếm có trọng số lớn hơn theo $n/(2n_k)$, tính từ nhãn tập fit. Trọng số lớp tác động vào quá trình dựng cây và ước lượng tại lá.
+
+\code{bootstrap: true} cho mỗi cây một mẫu lấy có hoàn lại, kích thước bằng tập fit theo mặc định \code{max_samples=None}. Các cây được gieo seed dẫn xuất từ \code{random_state=42}. \code{max_features} giới hạn số đặc trưng ngẫu nhiên xét tại mỗi nút; thư viện có thể xét thêm nếu chưa có cách chia hợp lệ. Số nguyên cho biết số cột, \code{sqrt} lấy phần nguyên căn bậc hai, số thực lấy phần nguyên tích với độ rộng và tối thiểu 1. \code{max_depth} và \code{min_samples_leaf} hạn chế độ phức tạp.
+
+Phương thức \code{predict_proba} của rừng lấy trung bình xác suất qua các cây. Tại mỗi lá, xác suất lớp 1 là tỷ trọng mẫu có trọng số của lớp đó. \code{positive_probability} tìm cột theo \code{classes_}. Quyết định cuối dùng $p\geq\Threshold$ trên xác suất trung bình. \code{oob_score: true} cho phép tính thêm AP từ những cây đã bỏ qua mỗi hàng train khi bootstrap; các hàng không có phiếu OOB bị loại khỏi phép tính AP. Tiền xử lý đã học từ cả phần train của fold, nên OOB chỉ là chẩn đoán nội bộ. \cite{skrf}
+
+\section{Validation, lựa chọn và khóa}
+Baseline theo cấu hình hình học của nghiên cứu nhóm có 80 cây, chiều sâu 16, lá tối thiểu 5 và xét 6 đặc trưng. Baseline và ứng viên dùng chung pipeline và thông số cố định trong YAML; cấu hình mốc của nghiên cứu dữ liệu có thể khác về trọng số lớp. Dùng \code{PredefinedSplit(variant_fold - 1)}. Sau mỗi vòng, cố định giá trị được chọn rồi thay một tham số ở vòng sau. Lưới ban đầu gồm số cây $50,100,200,400,600,800,1000$; số mẫu tối thiểu ở lá $1,2,5,10,20,50$; số đặc trưng \code{sqrt}, 0,2, 0,3, 0,5; chiều sâu 8, 12, 16, 24 hoặc không giới hạn. YAML khai báo trước tối đa hai mở rộng khi đỉnh AP nằm ở mép có giá trị hợp lệ. Chạy \CandidateCount{} cấu hình variant tính cả baseline. \cite{contract}
+
+Bốn vòng thực tế chọn lần lượt 100, 5, \code{sqrt} và 24. Đỉnh vòng số cây ở cận trên 1.000 của miền đã khai báo, với cải thiện nhỏ sau vùng phẳng. Ba đỉnh còn lại nằm tại 2 mẫu, 0,3 đặc trưng và sâu 24. Không có vòng mở rộng phát sinh. AP validation là trung bình không trọng số của năm fold. Độ dung sai là $\max(0{,}002, SE)$ của ứng viên AP cao nhất trong vòng; ưu tiên cấu hình đơn giản trong dải dung sai. Vòng số cây dùng điểm đầu mà mức tăng sang giá trị tiếp theo dưới 0,002 nếu còn trong dải dung sai. Ứng viên sau vòng cuối thay baseline nếu tăng ít nhất 0,002 và thắng ít nhất 4/5 fold. Delta lần này là \GainAP{} và số fold thắng là \FoldsWon/5. Dùng OOF của cấu hình được chọn để lấy ngưỡng F1 cao nhất; nếu hòa thì lấy ngưỡng nhỏ nhất. F1 OOF là \OofFOne{}, chịu ảnh hưởng của việc chọn ngưỡng trên chính tập OOF.
+
+\textbf{Freeze} có nghĩa là commit \path{configs/random_forest.yaml} và \path{results/random_forest/freeze_manifest.json} trước bước chấm lại hold-out. Commit validation \texttt{\ValidationCommit} và commit freeze \texttt{\FreezeCommit} truy về đúng bước. Cấu hình khóa dùng \TreeCount{} cây, \code{max_depth}=\TreeDepth, \code{min_samples_leaf}=\TreeLeaf, \code{max_features}=\TreeFeatures, cùng Gini, trọng số cân bằng, bootstrap, seed 42, lớp dương 1, ngưỡng \Threshold{} (bản đầy đủ trong YAML). Manifest ghi Python 3.13.5, scikit-learn 1.6.1 và khóa mã xử lý, config, checksum nguồn, fold và bảng dữ liệu, danh sách và thứ tự đặc trưng. Pipeline cuối được fit lại từ khóa trên toàn train. Joblib là sản phẩm tái tạo cục bộ; lần chấm đã đối chiếu schema và xác suất trước/sau nạp trên 32 dòng train. Ngưỡng nằm trong YAML, gọi \code{predict_proba} rồi áp ngưỡng một cách tường minh.
+
+\clearpage
+\section{Kết quả và cách đọc}
+\begin{table}[htbp]
+\centering\small
+\caption{Trung bình của các metric qua năm fold, SE áp dụng cho AP validation}
+\label{tab:cv}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule Fold & RF & AP train & AP valid & SE & ROC-AUC valid & Log loss & AP OOB \\ \midrule
+\CvRows
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{table}[htbp]
+\centering\small
+\caption{Đánh giá ghép cặp trên cùng fold theo biến thể}
+\begin{tabular}{@{}rrrrr@{}}
+\toprule Fold & Dòng valid & Dương valid & AP mốc & AP khóa \\ \midrule
+\FoldRows
+\bottomrule
+\end{tabular}
+\end{table}
+
+Bảng~\ref{tab:cv} phân biệt khả năng khớp trên train với khả năng xếp hạng ngoài fold. Khi AP train tiếp tục tăng nhưng AP validation bão hòa, việc tăng độ phức tạp có thể chủ yếu giúp mô hình khớp train. Cấu hình khóa thắng \FoldsWon/5 variant fold. AP train tăng từ 0,6763 lên 0,8225, trong khi AP validation tăng 0,0139. Khoảng chênh train--validation lớn hơn cho thấy lợi ích trên train vượt lợi ích ngoài fold. AP khi nhóm theo gene là 0,4591, giảm 0,0423 so với chia theo biến thể. Kết quả này phù hợp với giả thuyết rằng chuyển sang gene chưa gặp khó hơn, đồng thời các phép chia có tỷ lệ lớp và kích thước fold khác nhau. AP gene không tham gia tuning. Fold dùng lại phần lớn dòng train với nhau, nên thanh SE trong Hình~\ref{fig:validation} chỉ mô tả biến thiên quan sát được.
+
+\begin{figure}[htbp]
+\centering\includegraphics[width=.73\linewidth]{assets/validation_curves.png}
+\caption{Bốn vòng dò, mỗi điểm là trung bình của 5 fold và thanh sai số là $\pm SE$. Các điểm trong từng ô giữ nguyên tham số còn lại ở giá trị từ vòng trước.}
+\label{fig:validation}
+\end{figure}
+\clearpage
+
+\subsection{Hold-out đã sử dụng lại}
+\begin{minipage}[t]{.36\linewidth}\vspace{0pt}
+\begin{tabular}{@{}lr@{}}
+\toprule Metric & Giá trị \\ \midrule
+\TestRows
+\bottomrule
+\end{tabular}
+\end{minipage}\hfill
+\begin{minipage}[t]{.60\linewidth}\vspace{0pt}
+\small Hold-out có \TestCount{} hàng. AP, ROC-AUC và log loss tính từ xác suất. Accuracy, precision, recall, F1 và ma trận nhầm lẫn dùng ngưỡng \Threshold. AP tính theo tổng precision có trọng số là các bước tăng recall, không dùng tích phân hình thang PR. ROC-AUC đo xếp hạng qua các ngưỡng. Log loss phạt những dự đoán sai mà tự tin cao. \cite{skap}
+\end{minipage}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.43\linewidth]{assets/precision_recall.png}\hfill
+\includegraphics[width=.43\linewidth]{assets/roc.png}\par
+\includegraphics[width=.36\linewidth]{assets/confusion_matrix.png}
+\caption{PR và ROC trên hold-out với điểm ngưỡng khóa màu cam. Ma trận dưới có hàng là nhãn quan sát, cột là nhãn dự đoán. Thứ tự TN, FP, FN, TP là (\ConfusionCounts).}
+\label{fig:test}
+\end{figure}
+
+Precision \TestPrecision{} là tỷ lệ dương thật trong các cảnh báo; recall \TestRecall{} là tỷ lệ bắt được trong số mâu thuẫn quan sát. Giảm ngưỡng thường tăng recall và có thể tăng cảnh báo sai. Đường ngang PR là tỷ lệ dương của tập, còn đường chéo ROC là mốc xếp hạng ngẫu nhiên. Hiệu năng ngoài nguồn dữ liệu hoặc trên gene mới vẫn là câu hỏi mở. Điểm ở đây không tách được tác động của từng nhóm đặc trưng. Baseline và RF khóa chỉ so ghép cặp trong cùng pipeline và fold. Báo cáo không xếp hạng ba họ mô hình dựa trên hold-out.
+
+Nhóm từng chấm cấu hình nghiên cứu đặc trưng trên hold-out; lịch sử RF trước cập nhật có hai kết quả, AP 0,505299 và 0,510065, từ bộ mã hóa riêng của RF tại thời điểm đó. Lần hiện tại là tái đánh giá có kiểm soát sau khi sửa pipeline, dùng CV để lựa chọn và khóa trước khi mở nhãn hold-out trong lần này. Các lần trước đã mở cùng tập nên số liệu hiện tại không phải phép đánh giá độc lập mới. \cite{data,rflog}
+\clearpage
+
+\section{Phần việc và các quyết định kỹ thuật}
+\begin{table}[htbp]
+\centering\scriptsize
+\caption{Hạng mục, quyền sở hữu theo bằng chứng và cách đối chiếu}
+\label{tab:work}
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{18mm}>{\raggedright\arraybackslash}p{24mm}>{\raggedright\arraybackslash}p{26mm}Y>{\raggedright\arraybackslash}p{25mm}>{\raggedright\arraybackslash}p{31mm}@{}}
+\toprule
+Hạng mục & Tôi phụ trách phần nào & Quyết định & Căn cứ & Hạn chế & File/hàm/kết quả đối chiếu \\ \midrule
+RF ban đầu & Mã huấn luyện và báo cáo RF cũ & Đặt nghiên cứu RF ở entry point ban đầu & Git gắn Toan Pham với \code{51ce070}, \code{4fbbe0b} &
+Pipeline cũ theo dòng & \path{src/train_model.py} \\
+RF theo hợp đồng & Module RF, cấu hình, kết quả và vòng dò tuần tự từ trước & Dùng fold cố định và AP, dò tuần tự & \code{658e677}, \code{f58cb5d}, \code{a4080ca} cùng tác giả &
+Hai lần test trong lịch sử; encoding tự dựng & \path{src/random_forest.py}, \path{configs/random_forest.yaml} \\
+Dữ liệu và fold & Tích hợp phần bàn giao của nhóm & Giữ bảng sạch, nhãn và ID, fit lại encoder của nhóm & Hồ sơ kiến trúc ghi module dữ liệu do Dương phụ trách; các blob trùng trước và sau merge &
+Hồ sơ kiến trúc chưa ghi chủ RF & \path{.knowledge/architecture.md}, \code{read_model_inputs} \\
+Cập nhật lần này & Tích hợp master, đổi adapter và rerun CV & Dùng \code{consequence_rare}, commit khóa trước score, bổ sung gene diagnostic & Merge \code{3c01ac8}; log CV, YAML và manifest &
+CV đã dùng cho chọn model & \code{build_pipeline}, \code{validate}, \code{score} \\
+Cập nhật lần này & Báo cáo, hình, kiểm tra nạp lại & Xuất đường cong tổng hợp và chấm replay từ pipeline đã nạp & \path{test_audit.json}, hình và script sinh hình &
+Hold-out lịch sử đã mở & \path{docs/random_forest/build_assets.py} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\appendix
+\section{Tái lập và lần ngược về mã}
+Từ clone của nhánh RF, cài \code{uv}, đồng bộ Python 3.13.5 bằng \code{uv sync --locked}. Trên Apple Silicon chạy macOS 27.0.1, wheel SciPy 1.15.3 nhắm macOS 14 báo lỗi loader \code{__thread_bss}; xem README đi kèm để cài wheel macOS 12 cùng phiên bản và checksum từ lock. Các lệnh dưới dùng môi trường đã chuẩn bị.
+
+\begin{verbatim}
+uv run --no-sync python -m unittest discover -s tests
+uv run --no-sync python -m unittest discover -s clinvar
+uv run --no-sync python -m src.random_forest validate --output-dir /tmp/rf-cv
+diff configs/random_forest.yaml /tmp/rf-cv/candidate.yaml
+uv run --no-sync python -m src.random_forest score \
+  --output-dir /tmp/rf-replay --checkpoint /tmp/rf-model.joblib
+uv run --no-sync python docs/random_forest/build_assets.py
+cd docs/random_forest && tectonic random_forest_report.tex
+\end{verbatim}
+
+CSV và handoff đã có trong Git. Nếu cần dựng lại dữ liệu từ nguồn, chạy \code{preprocess.py} ở thư mục \code{clinvar} vào hai thư mục mới cho one-hot và multi-hot, rồi chạy \code{study_retained.py --out feature_retained_rerun} trên bộ trung gian chính thức. Xem lệnh đầy đủ và giới hạn trong \path{clinvar/README.md}. Để freeze một lần chạy mới, đối chiếu log CV, sau đó commit YAML ứng viên vào \path{configs/random_forest.yaml} và manifest chạy đó vào \path{results/random_forest/freeze_manifest.json} trước khi chấm. Quy trình tái tạo báo cáo từ kết quả đã commit chỉ cần hai lệnh cuối.
+
+\clearpage
+\subsection{Đoạn mã cần mở khi đối chiếu}
+\begin{verbatim}
+# src/random_forest.py, build_pipeline
+preprocess, columns = configuration(MODEL, selected, lock)
+return Pipeline([
+    ("preprocess", preprocess),
+    ("model", RandomForestClassifier(**(cfg["fixed"] | params))),
+])
+
+# src/random_forest.py, _evaluate
+split = PredefinedSplit(folds[f"{scheme}_fold"].to_numpy() - 1)
+pipe.fit(X.iloc[tr], y.iloc[tr])
+pva = positive_probability(pipe, X.iloc[va])
+pred[va] = pva
+
+# src/random_forest.py, positive_probability và classification_metrics
+column = pipe.classes_.tolist().index(POSITIVE_CLASS)
+return pipe.predict_proba(X)[:, column]
+# Ở bước tính metric phụ thuộc ngưỡng:
+predicted = (p >= threshold).astype(int)
+\end{verbatim}
+
+\textbf{Dấu vân tay (SHA-256)}\par
+Nguồn CSV\par\texttt{\small\SourceHash}\par
+File fold\par\texttt{\small\FoldHash}\par
+Các checksum còn lại nằm trong manifest. \path{cv_folds.csv} lưu từng fold, \path{cv_summary.csv} tổng hợp, \path{test_metrics.csv} ghi metric và commit freeze, \path{test_audit.json} lưu thống kê và \path{test_curves.npz} chỉ chứa tọa độ đường cong tổng hợp. \path{build_assets.py} đọc trực tiếp các file này để sinh lại hình và bảng.
+
+\begin{thebibliography}{9}
+\addcontentsline{toc}{section}{Tài liệu tham khảo}
+\bibitem{contract} Nhóm ClinVar Prediction. \emph{Model selection contract}, \path{docs/specs/model_selection_contract.md} và \path{AGENTS.md}, tại master \code{d3e6929}.
+\bibitem{data} Nhóm dữ liệu ClinVar Prediction. \emph{Dữ liệu và tiền xử lý ClinVar}, \path{clinvar/README.md}, \path{clinvar/data/report.json}, \path{clinvar/feature_retained/selected.json}.
+\bibitem{skrf} scikit-learn 1.6.1. \emph{RandomForestClassifier}. \href{https://scikit-learn.org/1.6/modules/generated/sklearn.ensemble.RandomForestClassifier.html}{Tài liệu lớp mô hình}.
+\bibitem{skap} scikit-learn 1.6.1. \emph{average\_precision\_score}. \href{https://scikit-learn.org/1.6/modules/generated/sklearn.metrics.average_precision_score.html}{Định nghĩa Average Precision}.
+\bibitem{rflog} Toan Pham. \emph{Record sequential Random Forest evaluation results}. Commit \code{a4080ca}, \path{.knowledge/random_forest.md} và \path{results/random_forest/test_metrics.csv}.
+\end{thebibliography}
+\end{document}

@@ -1,9 +1,17 @@
-# Random Forest result snapshot
+# Random Forest
 
-- Configuration: `configs/random_forest.yaml`; selected parameters are stored under `final`.
-- Validation: `PredefinedSplit(variant_fold - 1)`, 5 fixed folds; the test labels are scored once after choosing the threshold from train out-of-fold probabilities.
-- CV logs: `results/random_forest/cv_folds.csv` and `cv_summary.csv`.
-- Test log: `results/random_forest/test_metrics.csv`.
-- The baseline was retained unless a candidate cleared both the 0.002 mean AP gain and 4-of-5-fold win rules. The selected config is the simplest member of the best-score tolerance band.
-- The test result is a single-use holdout result. Do not retune against it; any later correction must record a new run and preserve this result for comparison.
-- Run history: the initial test evaluation from the non-sequential search was AP 0.505299 at threshold 0.483469 (accuracy 0.697500, precision 0.439824, recall 0.730453, F1 0.549051, ROC-AUC 0.776055; confusion matrix TN 6693, FP 3058, FN 886, TP 2401). The search-order defect was then fixed and a second evaluation was performed as the contract directs when correcting an issue after opening test. The corrected sequential run is the current row in `test_metrics.csv`: CV AP 0.505900; threshold 0.512584; test AP 0.510065 (accuracy 0.721123, precision 0.463471, recall 0.673563, F1 0.549107, ROC-AUC 0.779366; TN 7188, FP 2563, FN 1073, TP 2214).
+## Design
+
+- Shared handoff: `clinvar/study_retained.py:read_model_inputs` loads the 24 selected columns by `source_row`. The fold-local preprocessor comes from `configuration("RandomForest", "consequence_rare", lock)`, including rare-term multi-hot. Full-train fit uses 53 features; the selected variant folds used 53, 53, 53, 52, 53. The earlier RF adapter at `a4080ca` produced 94 columns on the same full train.
+- `src/random_forest.py` has separate `validate` and `score` stages. Validation uses five fixed variant folds to choose parameters by AP and computes the F1 threshold on OOF probabilities. Gene folds are diagnostic. The freeze at `9ffc150` records the config, cohort checksums, split, input and output schema, runtime, code checksums, positive class and threshold before scoring. The score stage verifies the freeze and refits the pipeline on full train.
+- Configuration: 100 trees, depth 24, leaf size 5, `max_features=sqrt`, Gini, balanced class weights, bootstrap, seed 42, threshold 0.4563374121014616. Variant AP 0.501380 vs baseline 0.487502, with 5/5 wins. Gene AP 0.459054. See `results/random_forest/cv_summary.csv` and `freeze_manifest.json`.
+- Final holdout replay: AP 0.498696, ROC-AUC 0.777084, F1 0.552294. The test run checks checkpoint reload; the artifact stays local under `checkpoints/random_forest/`. `test_curves.npz` stores only aggregate curve coordinates. See the Vietnamese report and reproducibility commands in `docs/random_forest/`.
+
+## Alternatives and evaluation scope
+
+- The baseline uses the team's reference tree geometry and the same transforms and fixed options as the RF candidates. The sequential grid changes one hyperparameter at a time. Between configurations close in variant AP, it prefers less complexity. The final candidate beats both the minimum AP gain and the fold wins criterion.
+- In `a4080ca`, the historical RF run records AP 0.505299 at threshold 0.483469 for the non-sequential search, followed by AP 0.510065 at threshold 0.512584 after correcting the search order. The data team's feature study also opened this holdout for an earlier configuration. The current score reuses the same split after switching to the shared preprocessor. It is a replay; the prior uses and differences in pipeline prevent causal cross-run conclusions.
+
+## Open questions
+
+- A fresh holdout from another source or a split with no gene overlap would be needed to independently estimate transfer. The current train and holdout share 1,581 known genes. A stronger generalization design is a team decision.
