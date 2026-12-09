@@ -1,7 +1,7 @@
 import json
-import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -41,18 +41,11 @@ class RandomForestContractTests(unittest.TestCase):
         self.assertTrue(np.array_equal(pairs[0][1], [0, 2, 4]))
 
     def test_train_reader_does_not_read_test_labels(self):
-        import study_retained
-        original = study_retained.read_model_inputs
-        calls = []
-        def spy(out, model, split):
-            calls.append(split)
-            return original(out, model, split)
-        study_retained.read_model_inputs = spy
-        try:
+        with (patch.object(rf, "read_model_inputs", wraps=rf.read_model_inputs) as reader,
+              patch.object(rf, "load_labels", wraps=rf.load_labels) as labels):
             rf.load_train()
-        finally:
-            study_retained.read_model_inputs = original
-        self.assertEqual(calls, ["train"])
+        self.assertEqual([call.args[2] for call in reader.call_args_list], ["train"])
+        self.assertEqual([call.args[0] for call in labels.call_args_list], ["train"])
 
     def test_cv_csv_columns_are_contract_columns(self):
         path = ROOT / "results" / "random_forest" / "cv_folds.csv"
@@ -61,17 +54,34 @@ class RandomForestContractTests(unittest.TestCase):
         self.assertEqual(columns, rf.FOLD_COLUMNS)
 
     def test_preprocessing_is_inside_each_model_pipeline(self):
-        X = pd.DataFrame({"numeric": [1.0, np.nan, 3.0], "category": ["a", "b", "a"]})
-        cfg = rf.load_config()
-        pipe = rf.build_pipeline(X, cfg, {"n_estimators": 2, "max_depth": 2,
-                                          "min_samples_leaf": 1, "max_features": "sqrt"})
-        self.assertIn("preprocess", pipe.named_steps)
+        X, _, _ = rf.load_train()
+        sample = X.iloc[:4].copy()
+        sample["AF_ESP"] = [1.0, np.nan, 3.0, 99.0]
+        sample["Consequence"] = ["train_term", "train_term", "held_out", "held_out"]
+        pipe = rf.build_pipeline(sample, rf.load_config(), {})
         prep = pipe.named_steps["preprocess"]
-        self.assertFalse(hasattr(prep, "transformers_"))
-        prep.fit(X.iloc[:2])
-        learned_median = prep.named_transformers_["numeric"].statistics_[0]
-        self.assertEqual(learned_median, 1.0)
-        self.assertNotEqual(learned_median, X.numeric.median())
+        columns = prep.named_steps["columns"]
+        self.assertFalse(hasattr(columns, "transformers_"))
+        columns.set_params(terms__min_count=2)
+        prep.fit(sample.iloc[:2])
+        numeric = columns.named_transformers_["numeric"].named_steps["impute"]
+        self.assertEqual(numeric.statistics_[0], 1.0)
+        self.assertNotEqual(numeric.statistics_[0], sample.AF_ESP.median())
+        self.assertEqual(columns.named_transformers_["terms"].terms_, ["train_term"])
+
+    def test_threshold_ties_keep_lowest_threshold(self):
+        y = np.array([0, 0, 1, 0, 0, 1])
+        scores = np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
+        self.assertEqual(rf.choose_threshold(y, scores), 0.3)
+
+    def test_positive_probability_finds_class_by_label(self):
+        class ReorderedClasses:
+            classes_ = np.array([1, 0])
+
+            def predict_proba(self, X):
+                return np.array([[0.75, 0.25]])
+
+        np.testing.assert_array_equal(rf.positive_probability(ReorderedClasses(), [[0]]), [0.75])
 
 
 if __name__ == "__main__":
