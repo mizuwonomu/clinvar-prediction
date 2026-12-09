@@ -137,11 +137,16 @@ def decision_table(raw, observed, out):
     son = {col: f"Sơn · Bảng 10 tr. {page} · {proposal}"
            for cols, page, proposal in SON_PROPOSALS for col in cols}
     others = {col: proposal for cols, proposal in OTHER_PROPOSALS for col in cols}
+    archive = "https://github.com/mizuwonomu/clinvar-prediction/blob/f60424f86a09252e101c0d947bd6ee9ffdbbffda/clinvar"
     lines = [
         "# Bảng quyết định cho 46 cột ClinVar", "",
         f"Độ phủ tính trên {len(raw):,} dòng train trước khi điền thiếu. Các cột số yêu cầu giá trị hữu hạn.",
         "Dấu **Giữ dù thiếu nhiều** ghi các đề xuất cụ thể trong báo cáo Week 1. "
         "Nguồn và điểm bất đồng được tổng hợp trong báo cáo kết quả.", "",
+        "Các số dòng và số mục trong bảng tham chiếu đến bản lưu của nhóm. "
+        f"[Báo cáo tiền xử lý]({archive}/baseline_preprocessing_report.md) · "
+        f"[Kế hoạch chọn đặc trưng]({archive}/feature_selection_plan.md) · "
+        f"[Báo cáo kết quả]({archive}/feature_study/KET_QUA.md)", "",
         "| Cột | Nguồn trong workspace | Lý do | Có dữ liệu trên train | Mã hóa hiện tại | Quyết định thử | Đề xuất của Vy | Đề xuất của Sơn | Ý kiến khác trong Week 1 |",
         "|---|---|---|---:|---|---|---|---|---|",
     ]

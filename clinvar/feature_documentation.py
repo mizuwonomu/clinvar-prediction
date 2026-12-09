@@ -101,7 +101,10 @@ def decision_table(columns, out, selected=None):
         source = " · ".join((internal, vy, son, other))
         safe = [value.replace("|", "\\|") for value in (f"`{col}`", role, source, retain, missing, state, reason)]
         head.append("| " + " | ".join(safe) + " |")
-    head.extend(["", "[Nguồn chi tiết của các thành viên](../feature_study/KET_QUA.md) · "
+    archive = "https://github.com/mizuwonomu/clinvar-prediction/blob/f60424f86a09252e101c0d947bd6ee9ffdbbffda/clinvar"
+    head.extend(["", f"[Báo cáo tiền xử lý có số dòng trích trong bảng]({archive}/baseline_preprocessing_report.md) · "
+                 f"[Kế hoạch chọn đặc trưng]({archive}/feature_selection_plan.md) · "
+                 f"[Nguồn chi tiết của các thành viên]({archive}/feature_study/KET_QUA.md) · "
                  "[Báo cáo Vy](https://drive.google.com/file/d/13Q5P43aJcsYW8344dQCX7fhGwaAVz0j7/view) · "
                  "[Notebook Vy](https://drive.google.com/file/d/1nZopPo8BR4W1DIb6a7THnxnYoIoA1RDS/view)"])
     (out / "QUYET_DINH_46_COT.md").write_text("\n".join(head) + "\n", encoding="utf-8")

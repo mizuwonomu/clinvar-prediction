@@ -271,6 +271,78 @@ def oof_report(out, add, tbl, page, source):
             f"{decimal(delta.ap, 5, True)} và ΔF1 {decimal(delta.f1, 5, True)}.")
 
 
+def threshold_report(out, selected, add, tbl, source):
+    from feature_thresholds import analyze_guardrails, analyze_thresholds
+    from study_retained import LOCKED, MAX_LOSS, MIN_GAIN
+
+    grid, tests = analyze_thresholds(out)
+    thresholds = sorted(grid.min_gain.unique())
+    add("**Câu hỏi.** Nếu thay quy ước 0,002 bằng một mức khác, nhóm có bàn giao bộ đặc trưng khác không? "
+        "ΔAP là AP của cấu hình thử trừ AP của cùng mô hình dùng bộ mốc 24 đầu vào, tính trên cùng fold. "
+        "Ngưỡng +0,002 tương ứng với mức tăng tuyệt đối 0,2 điểm phần trăm AP.")
+    add(f"Khảo sát {len(thresholds)} mức tăng AP tối thiểu từ {decimal(thresholds[0], 3)} đến "
+        f"{decimal(thresholds[-1], 3)} trên các fold train. Ở mỗi mức, quy tắc vẫn yêu cầu ít nhất "
+        f"4/5 fold tăng và giới hạn suy giảm {decimal(MAX_LOSS, 3)} tại từng nhóm đánh giá.")
+    selections = []
+    evidence = []
+    for model, label in LABEL.items():
+        candidates = grid.loc[grid.model.eq(model)].set_index("min_gain")
+        winner = selected[model]["configuration"]
+        require(candidates.loc[MIN_GAIN, "selected"] == winner, "Kết quả khảo sát khác cấu hình đã xuất.")
+        selections.append((label, TRIAL_NAMES.get(winner, winner),
+                           f"{int(candidates.selected.eq(winner).sum())}/{len(thresholds)}"))
+        if winner != LOCKED:
+            row = tests.set_index(["model", "config"]).loc[(model, winner)]
+            evidence.append((label, decimal(row.delta_ap, 5, True),
+                             f"{decimal(row.ci_low, 5, True)} đến {decimal(row.ci_high, 5, True)}",
+                             f"{row.p_holm:.3g}".replace(".", ",")))
+    tbl(("Mô hình", f"Cấu hình tại {decimal(MIN_GAIN, 3)}", "Số mức cùng chọn cấu hình này"), selections)
+    add("**Vì sao còn cần hai điều kiện?** Yêu cầu tăng ở 4/5 fold hạn chế trường hợp một fold "
+        "kéo trung bình lên, đồng thời cho phép một fold đi ngược xu hướng. Giới hạn suy giảm "
+        "0,002 dùng cùng thang AP để kiểm tra xem lợi ích toàn tập có đi kèm tổn thất trên gene "
+        "chưa gặp hoặc nhóm missense hay không. Cả hai đều là lựa chọn thiết kế.")
+    guards = analyze_guardrails(out)
+    guard_rows = []
+    for (loss, folds), group in guards.groupby(["max_loss", "min_folds_up"], sort=True):
+        cells = []
+        for model in LABEL:
+            trial = group.loc[group.model.eq(model)].iloc[0]
+            if trial.missing_combinations:
+                cells.append("Thiếu kết quả cho tổ hợp mới")
+            else:
+                same = trial.selected == selected[model]["configuration"]
+                cells.append(f"{trial.eligible_count} đạt, " + ("giữ bộ đã chọn" if same else "đổi bộ"))
+        guard_rows.append((decimal(loss, 3), f"{folds}/5", *cells))
+    tbl(("Mức giảm AP cho phép", "Số fold phải tăng", *LABEL.values()), guard_rows)
+    add("Trong bảng này, mức tăng tối thiểu được giữ ở +0,002. Mỗi lần chỉ thay một điều kiện "
+        "so với quy tắc ban đầu. Số cấu hình đạt và danh tính cấu hình đứng đầu là hai kết quả riêng.")
+    add(f"Mức {decimal(MIN_GAIN, 3)} là quy ước về mức tăng nhỏ nhất đáng giữ một nhóm đặc trưng. "
+        "Khảo sát cho biết độ nhạy của quyết định trong dải đã thử. Để xác định một ngưỡng tối ưu "
+        "cho ứng dụng, cần có thêm tiêu chí về chi phí hoặc lợi ích thực tế.")
+    tbl(("Mô hình", "ΔAP so với mốc 24", "Khoảng tin cậy 95% của ΔAP", "p sau hiệu chỉnh Holm"), evidence)
+    add("Từng phép so sánh ghép AP của cấu hình với AP của bộ mốc trên cùng năm fold biến thể, "
+        "tính trên toàn bộ mẫu validation. Kiểm định t hai phía dùng sai số chuẩn hiệu chỉnh "
+        "cho phần train chồng lấp và 4 bậc tự do. Giá trị p được hiệu chỉnh Holm trên "
+        f"{len(tests)} phép so sánh. Khoảng tin cậy áp dụng riêng cho từng phép so sánh. "
+        "Việc sàng lọc và đánh giá dùng chung năm fold nên các kết quả mang tính thăm dò. "
+        + source(out / "cv_folds.csv", "AP theo từng fold") + " · "
+        + source(ROOT / "feature_thresholds.py", "Mã tái lập khảo sát"))
+    for model, label in LABEL.items():
+        winner = selected[model]["configuration"]
+        if winner != LOCKED:
+            row = tests.set_index(["model", "config"]).loc[(model, winner)]
+            conclusion = ("đủ bằng chứng về chênh lệch AP ở mức 5%" if row.p_holm < .05
+                          else "chưa đủ bằng chứng về chênh lệch AP ở mức 5%")
+            add(f"**{label}.** Cấu hình đã chọn tăng AP ở {row.folds_up:.0f}/5 fold so với bộ mốc; "
+                f"sau hiệu chỉnh Holm, {conclusion}.")
+    add("**Phạm vi áp dụng.** Ngưỡng trên dùng để chọn đặc trưng của hai mô hình phân loại. "
+        "Ngưỡng xác suất để gán CLASS=1 được chọn riêng bằng F1 trên dự đoán ngoài fold của train. "
+        "Với kế hoạch chọn số cây Gradient Boosting, dung sai max(0,002; SE của cấu hình có AP cao nhất) "
+        "ưu tiên số cây nhỏ nhất có AP trong dải dung sai. SE ở đây là độ lệch chuẩn của năm giá trị AP "
+        "validation chia cho căn bậc hai của 5. Cần đường cong AP theo số cây của chính Gradient Boosting "
+        "để kiểm tra quyết định này.")
+
+
 def write_report(out, summary, selected):
     from study_retained import LOCKED, MAX_LOSS, MIN_GAIN, qualified
 
@@ -438,7 +510,7 @@ def write_report(out, summary, selected):
     add("Ví dụ tính bằng cùng quy tắc cho CDS, protein và cDNA. Tọa độ đơn có span = 1. "
         "Khoảng đầy đủ có span = end − start + 1. NaN trong bộ nhớ được ghi thành ô trống trong CSV. "
         + source(ROOT / "retained_features.py", "Hàm tách tọa độ"))
-    add("**1476-? qua ba bước.** Bảng sạch lưu start=1476, end=NaN, span=NaN và status=partial. "
+    add("**Ví dụ CDS 1476-? qua ba bước.** Bảng sạch lưu start=1476, end=NaN, span=NaN và status=partial. "
         "Khi chuẩn bị CDS/protein, cả hai bộ cuối đặt start của dòng partial về NaN. span vẫn là NaN, "
         "còn end nằm ngoài schema cuối. Khi biến đổi, start và span thiếu nhận trung vị của cột tương ứng từ phần fit. "
         + source(ROOT / "study_retained.py", "Hàm chuẩn bị X") + " · "
@@ -485,11 +557,12 @@ def write_report(out, summary, selected):
     ])
     add("AP mốc → cuối, trung bình không trọng số của 5 fold trong từng nhóm. Mỗi dòng thuộc đúng một fold trong mỗi cách chia. "
         + source(out / "fold_assignments.csv", "Phân bổ fold") + " · " + source(out / "cv_summary.csv", "AP theo nhóm"))
+    page("Độ nhạy của lựa chọn đặc trưng với mức tăng AP tối thiểu")
+    threshold_report(out, selected, add, tbl, source)
     page("CHROM và tần suất gene SYMBOL")
-    add("Quy tắc để chọn feature yêu cầu đủ 5 fold trong cả bốn tổ hợp biến thể/gene × toàn tập/missense, "
-        "ΔAP toàn tập theo biến thể ≥ +0,002, ít nhất 4/5 fold tăng và mọi ΔAP trung bình ≥ −0,002. "
-        "Dung sai giảm áp dụng riêng cho từng tổ hợp. "
-        + source(ROOT / "study_retained.py", "Quy tắc chọn"))
+    add("CHROM và SYMBOL có thể phản ánh các gene xuất hiện nhiều trong dữ liệu. "
+        "Chia fold theo gene giúp kiểm tra liệu lợi ích quan sát khi chia theo biến thể có còn trên gene chưa gặp. "
+        "Hai thử nghiệm dưới đây dùng hai bộ mốc khác nhau.")
     symbol = pd.read_csv(OUTPUT / "gene_fold_metrics.csv").query("config == 'symbol_frequency' and subgroup == 'all'")
     symbol = symbol.groupby(["model", "scheme"]).delta_ap.mean()
     chrom = model_group(LR, "chrom").delta_ap
@@ -510,6 +583,17 @@ def write_report(out, summary, selected):
         + source(ROOT / "feature_study.py", "Mã hóa tần suất"))
     endpoint_report(out, selected, add, tbl, page, source)
     oof_report(out, add, tbl, page, source)
+    if not (out / "endpoint_review" / "selection.json").is_file():
+        add("### Ngưỡng xác suất để gán CLASS=1")
+        add("AP đánh giá thứ tự xếp hạng qua các ngưỡng xác suất. Khi cần gán nhãn 0/1, "
+            "quy trình chọn ngưỡng xác suất tối đa hóa F1 lớp 1 trên dự đoán ngoài fold của train. "
+            "F1 cho precision và recall trọng số bằng nhau. Khi nhiều ngưỡng cùng đạt F1 cao nhất, "
+            "chọn ngưỡng cao nhất để giảm số biến thể được gán lớp 1. "
+            "Để ước lượng hiệu năng, mỗi fold ngoài dùng ngưỡng học riêng từ phần train của fold đó. "
+            "Mức tăng AP 0,002 chỉ dùng trong bước sàng lọc đặc trưng. "
+            + source(ROOT / "study_endpoints.py", "Cách chọn và đánh giá ngưỡng F1") + " · "
+            "[Bảng ngưỡng và F1 đã lưu theo phiên bản](https://github.com/mizuwonomu/clinvar-prediction/blob/"
+            "f60424f86a09252e101c0d947bd6ee9ffdbbffda/clinvar/feature_retained/endpoint_review/operating_metrics.csv)")
     for model in LABEL:
         page(f"Phụ lục thử nghiệm {LABEL[model]}")
         trial_rows = []
@@ -538,7 +622,10 @@ def write_report(out, summary, selected):
                 "bằng multi-hot theo từng từ. "
                 + source(ROOT / "study_retained.py", "Định nghĩa các nhánh"))
         else:
-            add("Hệ quả có dưới 50 dòng fit hoặc chỉ gặp lúc validation bật nhóm hiếm. Hệ quả trống có cờ riêng. "
+            add("Hệ quả xuất hiện trong dưới 50 dòng của phần fit hoặc chỉ gặp lúc validation bật nhóm hiếm. "
+                "Quy ước 50 giúp gộp các mức có ít quan sát để ước lượng riêng. Các fold ở đây so sánh cách mã hóa "
+                "với bộ mốc tại mức 50 cố định. Việc chọn ngưỡng tần số cần một khảo sát riêng. "
+                "Hệ quả trống có cờ riêng. "
                 "Trung vị, chuẩn hóa và từ vựng được fit lại ở từng fold. Các mô tả cột thử ở phụ lục Logistic Regression "
                 "áp dụng cho cả hai mô hình. " + source(ROOT / "consequence_encoder.py", "Bộ mã hóa hệ quả"))
     page("Phụ lục kiểm chứng và test lịch sử")
@@ -547,9 +634,12 @@ def write_report(out, summary, selected):
         (label, *[decimal(history.loc[history.model.eq(m) & history.config.eq(c) & history.subgroup.eq("all"), "ap"].item())
                    for c in ("baseline_onehot", "selected")]) for m, label in LABEL.items()
     ])
-    add("AP CLASS=1 đo một lần trên test lịch sử 13.038 dòng, gồm 3.287 mẫu dương. "
+    add("Hai bộ đặc trưng lịch sử đã được chấm AP trên cùng tập test "
+        f"{integer(len(test_classes))} dòng, gồm {integer(test_classes.sum())} mẫu dương. "
         "Bộ cơ sở one-hot dùng 8 trường gốc. Bộ mở rộng lịch sử dùng 24 đầu vào, 83 cột sau mã hóa. "
-        "Test của lần cập nhật mới phục vụ kiểm tra phép biến đổi. "
+        "Bước chọn đặc trưng hiện tại dùng các fold train. Các bảng test đã xuất dùng để kiểm tra phép biến đổi "
+        "và thứ tự dòng. Vì nhóm đã xem kết quả lịch sử của tập này, khi so sánh các mô hình cuối kỳ cần ghi rõ "
+        "việc tái sử dụng cùng tập test. "
         + source(OUTPUT / "holdout_threshold_metrics.csv", "Chỉ số test lịch sử"))
     add("### Nghiệm thu bảng sạch")
     r = [aud["transcript_region", state] for state in ("exon", "intron", "exon_and_intron", "unresolved")]
@@ -557,8 +647,9 @@ def write_report(out, summary, selected):
         f"{integer(r[1])} chỉ intron, {integer(r[2])} có cả hai và {integer(r[3])} chưa xác định. "
         "Nhóm chưa xác định gồm dòng thiếu cả hai trường hợp lệ. "
         + source(out / "audit_train.csv", "Số đếm vùng và lỗi cú pháp"))
-    add("Cả 27 kiểm thử đều đạt trong lần bàn giao. Bốn ma trận khớp từng phần tử khi đọc lại CSV và nạp lại preprocessor. "
-        "Mã dòng và nhãn căn đúng thứ tự, khóa biến thể giữa train và test tách biệt, tên cột duy nhất và dữ liệu ma trận hữu hạn. "
+    add("Khi xuất dữ liệu, pipeline đối chiếu từng phần tử của bốn ma trận với kết quả biến đổi từ CSV. "
+        "Các kiểm tra bao gồm thứ tự mã dòng và nhãn, khóa biến thể tách biệt giữa train và test, "
+        "tính duy nhất của tên cột và tính hữu hạn của giá trị trong ma trận. "
         + source(ROOT / "study_retained.py", "Kiểm tra đầu ra") + " · "
         + source(out / "column_dictionary.csv", "Từ điển cột"))
     add("ORIGIN được lưu để kiểm tra, với các bit quan sát khớp header GRCh37 tham chiếu. Phiên bản VCF gốc và thời điểm "
@@ -566,8 +657,10 @@ def write_report(out, summary, selected):
         "có cả placeholder và tên bệnh, hoặc có tên bệnh. SYMBOL dùng để chia fold theo gene. "
         + source(out / "origin_train.csv", "Đối chiếu mã ORIGIN") + " · "
         + source(out / "QUYET_DINH_46_COT.md", "Phụ lục quyết định đủ 46 cột"))
-    add("Tái lập dữ liệu và CV bằng `python study_retained.py`. Chạy phép thử mút tọa độ và ngưỡng với "
-        "`python study_endpoints.py`. Tái sinh báo cáo bằng `python retained_publication.py`. "
+    add("Tái lập dữ liệu và CV bằng `python study_retained.py`. Khảo sát ngưỡng chọn đặc trưng bằng "
+        "`python feature_thresholds.py`. Để tạo lại các bảng mút tọa độ và ngưỡng F1, chạy "
+        "`python study_endpoints.py`. Chạy tiếp `python study_oof.py` để xuất phân tích lỗi và đánh giá theo vị trí. "
+        "Tái sinh báo cáo bằng `python retained_publication.py`. "
         "Kiểm thử bằng `python -m unittest -q`. "
         + source(ROOT / "README.md", "Hướng dẫn workspace"))
     page("Phụ lục đối chiếu 46 trường gốc")
@@ -585,7 +678,7 @@ def write_report(out, summary, selected):
         (a, role(a), b, role(b)) for a, b in zip(fields[:23], fields[23:])
     ])
     add("Các vai trò phản ánh quyết định lưu trong bảng sạch và phạm vi thử. "
-        "Danh sách ở trang 2 ghi chính xác những cột đi vào mô hình cuối. "
+        "Mục “Danh sách đầu vào cuối” ghi tên cột dùng cho từng mô hình. "
         + source(out / "QUYET_DINH_46_COT.md", "Nguồn đề xuất, cách xử lý và trạng thái của từng trường"))
     (out / "BAO_CAO.md").write_text("\n".join(lines), encoding="utf-8")
 

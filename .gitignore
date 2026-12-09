@@ -1,5 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environments
 .env
-.venv
-document/
+.venv/
+
+# Office lock files and Windows download metadata
+~$*.docx
+*:Zone.Identifier
+
+# Generated model artifacts and reports: regenerate from scripts, do not commit
 checkpoints/
-*.joblib
+figures/
+document/
+
+# Knowledge templates
+.knowledge/handoffs/

@@ -3,6 +3,8 @@
 Độ phủ tính trên 52,150 dòng train trước khi điền thiếu. Các cột số yêu cầu giá trị hữu hạn.
 Dấu **Giữ dù thiếu nhiều** ghi các đề xuất cụ thể trong báo cáo Week 1. Nguồn và điểm bất đồng được tổng hợp trong báo cáo kết quả.
 
+Các số dòng và số mục trong bảng tham chiếu đến bản lưu của nhóm. [Báo cáo tiền xử lý](https://github.com/mizuwonomu/clinvar-prediction/blob/f60424f86a09252e101c0d947bd6ee9ffdbbffda/clinvar/baseline_preprocessing_report.md) · [Kế hoạch chọn đặc trưng](https://github.com/mizuwonomu/clinvar-prediction/blob/f60424f86a09252e101c0d947bd6ee9ffdbbffda/clinvar/feature_selection_plan.md) · [Báo cáo kết quả](https://github.com/mizuwonomu/clinvar-prediction/blob/f60424f86a09252e101c0d947bd6ee9ffdbbffda/clinvar/feature_study/KET_QUA.md)
+
 | Cột | Nguồn trong workspace | Lý do | Có dữ liệu trên train | Mã hóa hiện tại | Quyết định thử | Đề xuất của Vy | Đề xuất của Sơn | Ý kiến khác trong Week 1 |
 |---|---|---|---:|---|---|---|---|---|
 | `CHROM` | baseline_preprocessing_report.md:40 | Khóa nhóm và truy vết biến thể. | 52,150 (100.0%) | Khóa | Loại khỏi X | Vy · tr. 12 · Giữ và mã hóa | Sơn · Bảng 10 tr. 25 · Giữ dạng chuỗi | Dương · §4.2 · Đọc như phân loại hoặc mã cờ |
