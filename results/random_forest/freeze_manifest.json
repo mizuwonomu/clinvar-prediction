@@ -1,0 +1,322 @@
+{
+  "validation_commit": "097174e",
+  "files_sha256": {
+    "clinvar/source/clinvar_conflicting.csv": "53061e207d437af397028760be5bc566d216f6932e21db5a10322b843c41689a",
+    "clinvar/feature_study/locked.json": "23cd57a568945e54505c038d6691051f0b8b3beee2fa241025e2a21211296991",
+    "clinvar/feature_retained/RandomForest/input_columns.json": "96261634646e94c4f8a2eb3ce56fc7d43ebb43ed36d7838cf638672ef2c6f555",
+    "clinvar/feature_retained/RandomForest/feature_names.json": "3de8be3a153d25d94c1253937c94544fc1e2efd56cebc048f5f26cbac120cf90",
+    "clinvar/feature_retained/fold_assignments.csv": "917e2def8e5d41dc5aa7245bb6455ae2f346d0ab1dcd99f0b7507281ae356d26",
+    "clinvar/feature_retained/selected.json": "df26a0f71b2f35c28960fa6d92aa44769e1556caf109a443607871c00474ba12",
+    "clinvar/feature_retained/column_dictionary.csv": "8258e8bb5a30417adc6dfff120d04ccccf343d4bbe4012a9ad484e36ccde1bbb",
+    "clinvar/feature_retained/clean_train.csv": "db6bddddb6e9f3b5d4f2a375a992da3076696af359a13d2ce264c8a63d783b0a",
+    "clinvar/feature_retained/clean_test.csv": "fe6fc4e3597e578e27fbe97f1cc450fab63f7dc8da395cf0c5cbbfd4b15904f6",
+    "clinvar/feature_retained/y_train.csv": "211a2e12e4cfbb75a6f224e2026fee586fe941a743247910e3de3872aa092330",
+    "clinvar/feature_retained/y_test.csv": "d7d198f07f47fbad12dcddb2d6d10fc52f2093705e8824f79a1970f27e3ae8e9",
+    "clinvar/feature_retained/ids_train.csv": "5b84073e25e27c7122e28f200742962bbc0e495016f56f5f9790d533eaa1c18a",
+    "clinvar/feature_retained/ids_test.csv": "49692cd42bad4161cd4739d3ab553d2271592e036e80b058d4562a766728f8d3"
+  },
+  "config_sha256": "83aaaf80d197d827623d7790b4d370023decbf340390b8dda17494a1700f45d2",
+  "experiment_sha256": {
+    "src/random_forest.py": "b341326b31d3e333547877523b9b5d958c7a53bce4b03f8cdb92e0c5e3f5da85",
+    "uv.lock": "7019e126190acd2f0d25014aeeb525c6ea5aaf9f828564238ca1e1ed27a6a001",
+    "clinvar/study_retained.py": "4135341d0dc0787e58147062d3facaca0791e950f5509e8b43d65b0747724a2a",
+    "clinvar/feature_study.py": "681ca61f10505afb97d4a6710163b63939c6068781d00168bba265e5c3bd26e2",
+    "clinvar/preprocess.py": "a412c79844bc2d9b40ba8b4856869bbb745c6a5237013a3cdd2db4065e3db5cd",
+    "clinvar/consequence_encoder.py": "bc5325f2418ab4fd5bc45bad10324d6e9482d4e15647489033ae6c700b4abfc9",
+    "clinvar/retained_features.py": "7d089cb4f22109560a3a4cb929b89909a3d02b8a5e846a54c6e1ea9ae3d66c8a"
+  },
+  "selection_split": "PredefinedSplit(variant_fold - 1)",
+  "diagnostic_split": "PredefinedSplit(gene_fold - 1)",
+  "positive_class": 1,
+  "decision": "p >= threshold",
+  "input_columns": [
+    "AF_ESP",
+    "AF_EXAC",
+    "AF_TGP",
+    "CADD_RAW",
+    "LoFtool",
+    "EXON_index",
+    "EXON_total",
+    "EXON_fraction",
+    "INTRON_index",
+    "INTRON_total",
+    "INTRON_fraction",
+    "CDS_position_start",
+    "CDS_position_span",
+    "Protein_position_start",
+    "Protein_position_span",
+    "CLNVC",
+    "IMPACT",
+    "BIOTYPE",
+    "transcript_region",
+    "has_LoFtool",
+    "has_SIFT",
+    "has_PolyPhen",
+    "has_BLOSUM62",
+    "Consequence"
+  ],
+  "expected_full_train_schema": [
+    "numeric__AF_ESP",
+    "numeric__AF_EXAC",
+    "numeric__AF_TGP",
+    "numeric__CADD_RAW",
+    "numeric__LoFtool",
+    "numeric__EXON_index",
+    "numeric__EXON_total",
+    "numeric__EXON_fraction",
+    "numeric__INTRON_index",
+    "numeric__INTRON_total",
+    "numeric__INTRON_fraction",
+    "numeric__CDS_position_start",
+    "numeric__CDS_position_span",
+    "numeric__Protein_position_start",
+    "numeric__Protein_position_span",
+    "categorical__CLNVC_Deletion",
+    "categorical__CLNVC_Duplication",
+    "categorical__CLNVC_Indel",
+    "categorical__CLNVC_Insertion",
+    "categorical__CLNVC_Inversion",
+    "categorical__CLNVC_Microsatellite",
+    "categorical__CLNVC_single_nucleotide_variant",
+    "categorical__IMPACT_HIGH",
+    "categorical__IMPACT_LOW",
+    "categorical__IMPACT_MODERATE",
+    "categorical__IMPACT_MODIFIER",
+    "categorical__BIOTYPE___MISSING__",
+    "categorical__BIOTYPE_misc_RNA",
+    "categorical__BIOTYPE_protein_coding",
+    "categorical__transcript_region_exon",
+    "categorical__transcript_region_exon_and_intron",
+    "categorical__transcript_region_intron",
+    "categorical__transcript_region_unresolved",
+    "flags__has_LoFtool",
+    "flags__has_SIFT",
+    "flags__has_PolyPhen",
+    "flags__has_BLOSUM62",
+    "terms__Consequence_term_3_prime_UTR_variant",
+    "terms__Consequence_term_5_prime_UTR_variant",
+    "terms__Consequence_term_frameshift_variant",
+    "terms__Consequence_term_inframe_deletion",
+    "terms__Consequence_term_inframe_insertion",
+    "terms__Consequence_term_intron_variant",
+    "terms__Consequence_term_missense_variant",
+    "terms__Consequence_term_splice_acceptor_variant",
+    "terms__Consequence_term_splice_donor_variant",
+    "terms__Consequence_term_splice_region_variant",
+    "terms__Consequence_term_start_lost",
+    "terms__Consequence_term_stop_gained",
+    "terms__Consequence_term_synonymous_variant",
+    "terms__Consequence_term_upstream_gene_variant",
+    "terms__Consequence_rare_or_unseen",
+    "terms__Consequence_missing"
+  ],
+  "selected_variant_fold_widths": {
+    "1": 53,
+    "2": 53,
+    "3": 53,
+    "4": 52,
+    "5": 53
+  },
+  "train": {
+    "rows": 52150,
+    "negative": 39003,
+    "positive": 13147
+  },
+  "missing_train": {
+    "AF_ESP": 0,
+    "AF_EXAC": 0,
+    "AF_TGP": 0,
+    "CADD_RAW": 857,
+    "LoFtool": 3392,
+    "EXON_index": 7131,
+    "EXON_total": 7131,
+    "EXON_fraction": 7131,
+    "INTRON_index": 45084,
+    "INTRON_total": 45084,
+    "INTRON_fraction": 45084,
+    "CDS_position_start": 8020,
+    "CDS_position_span": 8020,
+    "Protein_position_start": 8020,
+    "Protein_position_span": 8020,
+    "CLNVC": 0,
+    "IMPACT": 0,
+    "BIOTYPE": 8,
+    "transcript_region": 0,
+    "has_LoFtool": 0,
+    "has_SIFT": 0,
+    "has_PolyPhen": 0,
+    "has_BLOSUM62": 0,
+    "Consequence": 0
+  },
+  "fold_audit": {
+    "variant": [
+      {
+        "fold": 1,
+        "train": {
+          "rows": 41720,
+          "negative": 31196,
+          "positive": 10524
+        },
+        "validation": {
+          "rows": 10430,
+          "negative": 7807,
+          "positive": 2623
+        },
+        "shared_variants": 0,
+        "shared_gene_groups": 1645
+      },
+      {
+        "fold": 2,
+        "train": {
+          "rows": 41720,
+          "negative": 31166,
+          "positive": 10554
+        },
+        "validation": {
+          "rows": 10430,
+          "negative": 7837,
+          "positive": 2593
+        },
+        "shared_variants": 0,
+        "shared_gene_groups": 1642
+      },
+      {
+        "fold": 3,
+        "train": {
+          "rows": 41720,
+          "negative": 31164,
+          "positive": 10556
+        },
+        "validation": {
+          "rows": 10430,
+          "negative": 7839,
+          "positive": 2591
+        },
+        "shared_variants": 0,
+        "shared_gene_groups": 1617
+      },
+      {
+        "fold": 4,
+        "train": {
+          "rows": 41720,
+          "negative": 31214,
+          "positive": 10506
+        },
+        "validation": {
+          "rows": 10430,
+          "negative": 7789,
+          "positive": 2641
+        },
+        "shared_variants": 0,
+        "shared_gene_groups": 1592
+      },
+      {
+        "fold": 5,
+        "train": {
+          "rows": 41720,
+          "negative": 31272,
+          "positive": 10448
+        },
+        "validation": {
+          "rows": 10430,
+          "negative": 7731,
+          "positive": 2699
+        },
+        "shared_variants": 0,
+        "shared_gene_groups": 1609
+      }
+    ],
+    "gene": [
+      {
+        "fold": 1,
+        "train": {
+          "rows": 42288,
+          "negative": 31573,
+          "positive": 10715
+        },
+        "validation": {
+          "rows": 9862,
+          "negative": 7430,
+          "positive": 2432
+        },
+        "shared_variants": 0,
+        "shared_gene_groups": 0
+      },
+      {
+        "fold": 2,
+        "train": {
+          "rows": 40619,
+          "negative": 30634,
+          "positive": 9985
+        },
+        "validation": {
+          "rows": 11531,
+          "negative": 8369,
+          "positive": 3162
+        },
+        "shared_variants": 0,
+        "shared_gene_groups": 0
+      },
+      {
+        "fold": 3,
+        "train": {
+          "rows": 44348,
+          "negative": 33164,
+          "positive": 11184
+        },
+        "validation": {
+          "rows": 7802,
+          "negative": 5839,
+          "positive": 1963
+        },
+        "shared_variants": 0,
+        "shared_gene_groups": 0
+      },
+      {
+        "fold": 4,
+        "train": {
+          "rows": 41977,
+          "negative": 31294,
+          "positive": 10683
+        },
+        "validation": {
+          "rows": 10173,
+          "negative": 7709,
+          "positive": 2464
+        },
+        "shared_variants": 0,
+        "shared_gene_groups": 0
+      },
+      {
+        "fold": 5,
+        "train": {
+          "rows": 39368,
+          "negative": 29347,
+          "positive": 10021
+        },
+        "validation": {
+          "rows": 12782,
+          "negative": 9656,
+          "positive": 3126
+        },
+        "shared_variants": 0,
+        "shared_gene_groups": 0
+      }
+    ]
+  },
+  "oof": {
+    "accuracy": 0.7000767018216683,
+    "precision": 0.44189730686795264,
+    "recall": 0.7213813037194797,
+    "f1": 0.5480655320870294,
+    "ap": 0.5007084326790958,
+    "roc_auc": 0.7755688044085036,
+    "log_loss": 0.5256216528032097,
+    "tn": 27025,
+    "fp": 11978,
+    "fn": 3663,
+    "tp": 9484
+  },
+  "python": "3.13.5",
+  "scikit_learn": "1.6.1"
+}
