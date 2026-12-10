@@ -18,7 +18,7 @@
 | `docs/specs/`                            | Specs; `model_selection_contract.md` governs tuning, logging and selection for every classifier; `logistic_regression_tuning_proposal.md` applies it to LR |
 | `docs/assets/gradient_boosting/`         | PNG figures of the Gradient Boosting report |
 | `docs/random_forest/`                    | Random Forest report (Vietnamese): `random_forest_report.tex` and `.pdf`, `build_assets.py` (builds figures and tables from `results/random_forest/`), `assets/`, and the reproduction steps in `README.md` |
-| `docs/`                                  | Also: `gradient_boosting_report.md` and its `.docx` summary, `[BAO CAO]_Logistic_Regression.pdf`, `LOGISTIC_REGRESSION_HANDOFF.md` |
+| `docs/`                                  | Also: `gradient_boosting_report.md` and its `.docx` summary, `[BAO CAO]_Logistic_Regression.pdf` |
 | `pyproject.toml`, `uv.lock`, `.python-version` | Environment (uv): the source of truth, with Python 3.13.5 pinned. `clinvar/requirements.txt` mirrors the direct dependencies for pip |
 
 ## Modules and ownership
@@ -29,7 +29,7 @@
 | Gradient Boosting (LightGBM) | Sơn | `son-feat/gradient-boosting` (merged via PR #3, branch deleted) | Notes in `.knowledge/gradient_boosting.md`; code in the package `src/gradient_boosting/` (tests in `tests/gradient_boosting/`), config `configs/gradient_boosting.yaml`, results `results/gradient_boosting/`, notebooks in `notebooks/`. No `__main__`: the stages are run from `notebooks/gradient_boosting_run.ipynb` |
 | Logistic Regression | Thảo | `Thao_LogisticRegression` (merged via PR #4) | Notes in `.knowledge/logistic_regression.md`; code `src/logistic_regression.py` (run: `python -m src.logistic_regression`, `--mode diagnostic` or `tune`), config `configs/logistic_regression.yaml`, tests `tests/test_logistic_regression.py`, results `results/logistic_regression/`, report `results/logistic_regression/BAO_CAO.md` |
 | Random Forest | Toàn | `Random_Forest` (merged via PR #5) | Notes in `.knowledge/random_forest.md`; code `src/random_forest.py` (run: `python -m src.random_forest validate` or `score`), config `configs/random_forest.yaml`, tests `tests/test_random_forest.py`, results `results/random_forest/`, report `docs/random_forest/` |
-| Feature reviews (Vy, Thảo) | Vy, Thảo (documents kept outside the repo, linked from `clinvar/feature_study/vy_thao/DOI_CHIEU.md`) | — | `clinvar/feature_study/vy_thao/` holds the cross-check outputs |
+| Feature reviews (Vy, Thảo) | Vy, Thảo (documents kept outside the repo) | — | `clinvar/feature_study/vy_thao/` holds the cross-check outputs |
 
 ## Clean-data pipeline (as of commit b5da9e9, 2026-12-03)
 
