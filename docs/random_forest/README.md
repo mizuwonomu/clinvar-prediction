@@ -49,14 +49,28 @@ Lệnh cuối đọc các bộ trung gian chính thức được track ở `clin
 rf_run=$(mktemp -d)
 uv run --no-sync python -m src.random_forest validate --output-dir "$rf_run"
 diff configs/random_forest.yaml "$rf_run/candidate.yaml"
-uv run --no-sync python -m src.random_forest score \
-  --output-dir "$rf_run/replay" --checkpoint "$rf_run/rf_model.joblib"
-cat "$rf_run/replay/test_metrics.csv"
 ```
 
-`validate` chỉ phân tích nhãn train và tạo ứng viên, log CV, manifest. Các file hold-out chỉ được băm byte để định danh. Manifest mới có commit validation và không cần giống từng byte với bản phát hành, nhất là thời gian fit và provenance. Có thể so AP, lựa chọn tham số, ngưỡng và schema. `score` dùng bản freeze đã commit của nhánh, kiểm tra checksum, fit toàn bộ train, lưu và nạp model trên mẫu train trước khi chấm hold-out. Checkpoint mặc định là `checkpoints/random_forest/rf_model.joblib`. Quy tắc dự đoán nằm ở YAML. Đọc [lịch sử RF](../../.knowledge/random_forest.md) về việc dùng lại hold-out.
+`validate` chỉ phân tích nhãn train và tạo ứng viên, log CV, manifest. Các file hold-out chỉ được băm byte để định danh. Manifest mới có commit validation và không cần giống từng byte với bản phát hành, nhất là thời gian fit và provenance. Có thể so AP, lựa chọn tham số, ngưỡng và schema. Bản freeze đã phát hành ghi checksum của mã tại `9ffc150`. `validate` áp dụng quy tắc chọn ở §8 cho toàn bộ cấu hình có đủ năm fold variant. Áp lại §8 trên log đã phát hành cho cùng cấu hình. Ngưỡng vẫn lấy từ OOF của cấu hình đó.
 
-Nếu thực sự cần ghi nhận một freeze mới, duyệt log trước, sau đó copy `candidate.yaml` vào `configs/random_forest.yaml`, copy manifest và log CV vào `results/random_forest/` rồi commit các file có chủ đích. Chỉ chạy `score` sau khi commit freeze. Khi chạy ở thư mục tạm, bản cũ trong Git vẫn là nguồn dùng để tạo báo cáo phát hành. Điểm vào `src/train_model.py` thuộc nghiên cứu demo trước hợp đồng; dùng entry point phía trên cho phần RF hiện hành.
+Để tái lập riêng lần chấm đã phát hành, chạy đúng mã ở commit freeze trong worktree mới. `score` kiểm tra checksum, fit toàn bộ train, lưu và nạp model trên mẫu train trước khi chấm hold-out.
+
+```sh
+rf_replay=$(mktemp -d)
+git worktree add --detach "$rf_replay/freeze" 9ffc150
+(
+  cd "$rf_replay/freeze"
+  uv sync --locked
+  # Nếu gặp lỗi import SciPy, áp dụng hướng dẫn môi trường ở trên.
+  uv run --no-sync python -m src.random_forest score \
+    --output-dir "$rf_replay/results" --checkpoint "$rf_replay/rf_model.joblib"
+)
+cat "$rf_replay/results/test_metrics.csv"
+```
+
+Checkpoint mặc định là `checkpoints/random_forest/rf_model.joblib`. Quy tắc dự đoán nằm ở YAML. Đọc [lịch sử RF](../../.knowledge/random_forest.md) về việc dùng lại hold-out.
+
+Nếu thực sự cần ghi nhận một freeze mới, duyệt log trước, sau đó copy `candidate.yaml` vào `configs/random_forest.yaml`, copy manifest và log CV vào `results/random_forest/` rồi commit các file có chủ đích. Chỉ chạy `score` sau khi commit freeze. Khi chạy ở thư mục tạm, bản cũ trong Git vẫn là nguồn dùng để tạo báo cáo phát hành.
 
 ## Sinh hình và build LaTeX
 

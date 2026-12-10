@@ -75,25 +75,23 @@ def positive_probability(pipe, X):
 
 def select_configuration(summary, baseline_id, cfg):
     """Choose simplest eligible candidate in the best-score tolerance band, else baseline."""
-    valid = summary.loc[summary["folds"] == 5].copy()
+    valid = summary.loc[(summary["folds"] == 5) & np.isfinite(summary["valid_ap_mean"])]
     best = valid["valid_ap_mean"].max()
     best_row = valid.loc[valid.valid_ap_mean.idxmax()]
     tolerance = max(float(best_row.valid_ap_se), float(cfg["selection"]["tolerance_floor"]))
-    eligible = valid.loc[valid.valid_ap_mean >= best - tolerance].copy()
+    eligible = valid.loc[valid.valid_ap_mean >= best - tolerance]
+
     def simplicity_key(row):
         decoded = json.loads(row.params)
         ranks = []
         for key in ("n_estimators", "min_samples_leaf", "max_features", "max_depth"):
             order = cfg["simplicity_order"][key]
-            def same(a, b): return a == b
-            ranks.append(next((i for i, value in enumerate(order) if same(value, decoded[key])), len(order)))
+            ranks.append(order.index(decoded[key]) if decoded[key] in order else len(order))
         return tuple(ranks)
     chosen = min((row for _, row in eligible.iterrows()), key=simplicity_key)
     base = valid.loc[valid.config_id == baseline_id].iloc[0]
     if chosen.config_id != baseline_id:
-        cand = folds_for(summary.attrs.get("folds_frame"), chosen.config_id)
-        basf = folds_for(summary.attrs.get("folds_frame"), baseline_id)
-        wins = int((cand.valid_ap.to_numpy() > basf.valid_ap.to_numpy()).sum())
+        wins = chosen.folds_up_vs_baseline
         gain = float(chosen.valid_ap_mean - base.valid_ap_mean)
         if gain < float(cfg["selection"]["min_gain_over_baseline"]) or wins < int(cfg["selection"]["min_folds_up_vs_baseline"]):
             chosen = base
@@ -211,7 +209,6 @@ def run_cv(output_dir=None, config_path=None):
     baseline_id = _id(baseline)
     frame, probabilities, widths = _evaluate(X, y, folds, cfg, [(baseline_id, baseline, "baseline")])
     current = dict(baseline)
-    current_id = baseline_id
     for rnd in cfg["rounds"]:
         param = rnd["param"]
         def evaluate_values(values, name):
@@ -243,19 +240,13 @@ def run_cv(output_dir=None, config_path=None):
         frame = pd.concat([frame, round_frame], ignore_index=True)
         chosen = choose_round(_summary(round_frame), rnd, cfg)
         current[param] = chosen
-        current_id = round_frame.loc[round_frame.params.map(lambda raw: json.loads(raw)[param] == chosen),
-                                     "config_id"].iat[0]
         print(f"{rnd['name']}: {chosen}", flush=True)
 
     variant = _summary(frame)
     baseline_ap = folds_for(frame, baseline_id).valid_ap.to_numpy()
     variant["folds_up_vs_baseline"] = variant.config_id.map(
         lambda cid: int((folds_for(frame, cid).valid_ap.to_numpy() > baseline_ap).sum()))
-    selected = variant.loc[variant.config_id == current_id].iloc[0]
-    baseline_mean = baseline_ap.mean()
-    if (selected.valid_ap_mean - baseline_mean < cfg["selection"]["min_gain_over_baseline"]
-            or selected.folds_up_vs_baseline < cfg["selection"]["min_folds_up_vs_baseline"]):
-        selected = variant.loc[variant.config_id == baseline_id].iloc[0]
+    selected = select_configuration(variant, baseline_id, cfg)
     params = json.loads(selected.params)
     diagnostics = [(baseline_id, baseline, "baseline")]
     if selected.config_id != baseline_id:
