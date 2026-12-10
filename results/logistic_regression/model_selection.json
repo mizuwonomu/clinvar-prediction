@@ -1,0 +1,178 @@
+{
+  "model": "LogisticRegression",
+  "target": "CLASS",
+  "positive_label": 1,
+  "metric": "average_precision",
+  "input_set": "af_log+af_zero+consequence_rare",
+  "input_columns": 27,
+  "fold_scheme": "variant_fold",
+  "splitter": "PredefinedSplit(variant_fold - 1)",
+  "solver": "liblinear",
+  "baseline": {
+    "C": 1.0,
+    "penalty": "l2",
+    "class_weight": null,
+    "solver": "liblinear"
+  },
+  "selected": {
+    "C": 1.0,
+    "class_weight": null,
+    "max_iter": 3000,
+    "penalty": "l2",
+    "random_state": 42,
+    "solver": "liblinear",
+    "threshold": 0.2390815980648915
+  },
+  "baseline_improvement_gate": {
+    "candidate_config_id": "C=0.1,penalty=l2,class_weight=none,solver=liblinear",
+    "baseline_config_id": "C=1,penalty=l2,class_weight=none,solver=liblinear",
+    "mean_ap_gain": -0.0013806431512741746,
+    "required_mean_ap_gain": 0.002,
+    "folds_up_vs_baseline": 0,
+    "required_folds_up": 4,
+    "passes": false
+  },
+  "selected_oof_f1": 0.5055717840527968,
+  "budget_used": 11,
+  "budget_limit": 60,
+  "budget_ledger": [
+    {
+      "config_id": "solver_diagnostic:lbfgs",
+      "kind": "diagnostic",
+      "counted": true
+    },
+    {
+      "config_id": "solver_diagnostic:liblinear",
+      "kind": "diagnostic",
+      "counted": true
+    },
+    {
+      "config_id": "C=0.0001,penalty=l2,class_weight=none,solver=liblinear",
+      "kind": "previously_evaluated",
+      "counted": true,
+      "source_artifact": "results/logistic_regression/attempt_2026-12-08_stop_rule_bug/cv_folds.csv"
+    },
+    {
+      "config_id": "C=0.001,penalty=l2,class_weight=none,solver=liblinear",
+      "kind": "previously_evaluated",
+      "counted": true,
+      "source_artifact": "results/logistic_regression/attempt_2026-12-08_stop_rule_bug/cv_folds.csv"
+    },
+    {
+      "config_id": "C=0.01,penalty=l2,class_weight=none,solver=liblinear",
+      "kind": "previously_evaluated",
+      "counted": true,
+      "source_artifact": "results/logistic_regression/attempt_2026-12-08_stop_rule_bug/cv_folds.csv"
+    },
+    {
+      "config_id": "C=0.1,penalty=l2,class_weight=none,solver=liblinear",
+      "kind": "previously_evaluated",
+      "counted": true,
+      "source_artifact": "results/logistic_regression/attempt_2026-12-08_stop_rule_bug/cv_folds.csv"
+    },
+    {
+      "config_id": "C=10,penalty=l2,class_weight=none,solver=liblinear",
+      "kind": "previously_evaluated",
+      "counted": true,
+      "source_artifact": "results/logistic_regression/attempt_2026-12-08_stop_rule_bug/cv_folds.csv"
+    },
+    {
+      "config_id": "C=100,penalty=l2,class_weight=none,solver=liblinear",
+      "kind": "previously_evaluated",
+      "counted": true,
+      "source_artifact": "results/logistic_regression/attempt_2026-12-08_stop_rule_bug/cv_folds.csv"
+    },
+    {
+      "config_id": "C=1000,penalty=l2,class_weight=none,solver=liblinear",
+      "kind": "previously_evaluated",
+      "counted": true,
+      "source_artifact": "results/logistic_regression/attempt_2026-12-08_stop_rule_bug/cv_folds.csv"
+    },
+    {
+      "config_id": "C=10000,penalty=l2,class_weight=none,solver=liblinear",
+      "kind": "previously_evaluated",
+      "counted": true,
+      "source_artifact": "results/logistic_regression/attempt_2026-12-08_stop_rule_bug/cv_folds.csv"
+    },
+    {
+      "config_id": "C=0.1,penalty=l1,class_weight=none,solver=liblinear",
+      "kind": "previously_evaluated",
+      "counted": true,
+      "source_artifact": "results/logistic_regression/attempt_2026-12-08_stop_rule_bug/cv_folds.csv",
+      "status": "executed after stopping condition in superseded attempt; counted in budget but excluded from official CV results"
+    }
+  ],
+  "rounds": [
+    {
+      "round": "C_search",
+      "parameter": "C",
+      "best_config_id": "C=100,penalty=l2,class_weight=none,solver=liblinear",
+      "selected_config_id": "C=0.1,penalty=l2,class_weight=none,solver=liblinear",
+      "reference_config_id": "C=1,penalty=l2,class_weight=none,solver=liblinear",
+      "round_gain": 9.086884567427456e-05,
+      "edge_winner": true,
+      "grid": [
+        0.0001,
+        0.001,
+        0.01,
+        0.1,
+        1.0,
+        10.0,
+        100.0
+      ],
+      "expanded_value": 1000.0,
+      "expanded_round": "C_search_edge_1"
+    },
+    {
+      "round": "C_search_edge_1",
+      "parameter": "C",
+      "best_config_id": "C=1000,penalty=l2,class_weight=none,solver=liblinear",
+      "selected_config_id": "C=0.1,penalty=l2,class_weight=none,solver=liblinear",
+      "reference_config_id": "C=0.1,penalty=l2,class_weight=none,solver=liblinear",
+      "round_gain": 0.0014732065062215138,
+      "edge_winner": true,
+      "grid": [
+        0.0001,
+        0.001,
+        0.01,
+        0.1,
+        1.0,
+        10.0,
+        100.0,
+        1000.0
+      ],
+      "expanded_value": 10000.0,
+      "expanded_round": "C_search_edge_2"
+    },
+    {
+      "round": "C_search_edge_2",
+      "parameter": "C",
+      "best_config_id": "C=1000,penalty=l2,class_weight=none,solver=liblinear",
+      "selected_config_id": "C=0.1,penalty=l2,class_weight=none,solver=liblinear",
+      "reference_config_id": "C=0.1,penalty=l2,class_weight=none,solver=liblinear",
+      "round_gain": 0.0014732065062215138,
+      "edge_winner": false,
+      "grid": [
+        0.0001,
+        0.001,
+        0.01,
+        0.1,
+        1.0,
+        10.0,
+        100.0,
+        1000.0,
+        10000.0
+      ],
+      "expanded_value": null,
+      "expanded_round": null
+    }
+  ],
+  "stop_reason": "C_search_edge_2:interior_gain_below_threshold",
+  "git_commit": "47ea603",
+  "superseded_attempt": {
+    "directory": "results/logistic_regression/attempt_2026-12-08_stop_rule_bug",
+    "reason": "This attempt continued to penalty_search after the C-stage stopping condition. Its artifacts are retained; matching CV configurations were reused, and the post-stop L1 configuration remains budgeted but is excluded from official model selection."
+  },
+  "evaluation_state": "Training data only; Test set was not accessed.",
+  "working_tree_state": "Implementation and configuration were uncommitted at execution; git_commit identifies the base commit."
+}

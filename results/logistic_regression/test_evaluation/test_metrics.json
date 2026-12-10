@@ -1,0 +1,125 @@
+{
+  "evaluation": "final_test_evaluation",
+  "model_name": "LogisticRegression",
+  "git_branch": "Thao_LogisticRegression",
+  "git_commit": "ca3702669e1d4bdf382619c6574b924cebd21b73",
+  "working_tree_had_changes_before_evaluation": true,
+  "checkpoint_path": "checkpoints\\logistic_regression\\model.joblib",
+  "checkpoint_sha256": "31091efef074f7f99258a4084184de95b03ef59eaa919fea7f5a3c31beca705c",
+  "checkpoint_git_commit": "ca37026",
+  "checkpoint_source_code_sha256": "37c302a98b4bda781a1f059781aad6380fd9b2d0e42d6a99009aa4f733634867",
+  "checkpoint_loaded": true,
+  "model_refit": false,
+  "preprocessing_refit": false,
+  "hyperparameters": {
+    "C": 1.0,
+    "class_weight": null,
+    "max_iter": 3000,
+    "penalty": "l2",
+    "random_state": 42,
+    "solver": "liblinear",
+    "threshold": 0.2390815980648915
+  },
+  "feature_set_id": "af_log+af_zero+consequence_rare",
+  "input_columns": [
+    "log_AF_ESP",
+    "log_AF_EXAC",
+    "log_AF_TGP",
+    "CADD_RAW",
+    "LoFtool",
+    "EXON_index",
+    "EXON_total",
+    "EXON_fraction",
+    "INTRON_index",
+    "INTRON_total",
+    "INTRON_fraction",
+    "CDS_position_start",
+    "CDS_position_span",
+    "Protein_position_start",
+    "Protein_position_span",
+    "CLNVC",
+    "IMPACT",
+    "BIOTYPE",
+    "transcript_region",
+    "has_LoFtool",
+    "has_SIFT",
+    "has_PolyPhen",
+    "has_BLOSUM62",
+    "zero_AF_ESP",
+    "zero_AF_EXAC",
+    "zero_AF_TGP",
+    "Consequence"
+  ],
+  "n_input_features": 27,
+  "threshold": 0.2390815980648915,
+  "threshold_source": "Frozen OOF predictions on TRAIN; not selected on TEST.",
+  "threshold_selected_on_test": false,
+  "test_rows": 13038,
+  "test_positive_label_count": 3287,
+  "test_negative_label_count": 9751,
+  "join_key": "source_row",
+  "test_feature_source": "clinvar/feature_retained/clean_test.csv via read_model_inputs",
+  "test_label_source": "clinvar/feature_retained/y_test.csv",
+  "evaluated_at_utc": "2026-12-09T04:40:31.093987+00:00",
+  "versions": {
+    "python": "3.13.7",
+    "scikit_learn": "1.6.1",
+    "numpy": "2.2.6",
+    "scipy": "1.15.3",
+    "joblib": "1.5.1"
+  },
+  "prior_project_test_use_note": "Feature Study holdout ?? ???c ??nh gi? tr??c; k?t qu? n?y l? ??nh gi? cu?i c?a Logistic Regression v? kh?ng ???c xem l? l?n s? d?ng Test duy nh?t c?a to?n d? ?n.",
+  "metrics": {
+    "n_test": 13038,
+    "positive_class": 1,
+    "actual_positive": 3287,
+    "actual_negative": 9751,
+    "predicted_positive": 5845,
+    "predicted_negative": 7193,
+    "threshold": 0.2390815980648915,
+    "average_precision": 0.4221378577105592,
+    "roc_auc": 0.7224507205379884,
+    "precision": 0.395038494439692,
+    "recall": 0.702464253118345,
+    "f1": 0.505694261936049,
+    "accuracy": 0.65378125479368,
+    "confusion_matrix": {
+      "tn": 6215,
+      "fp": 3536,
+      "fn": 978,
+      "tp": 2309
+    },
+    "classification_report": {
+      "CLASS 0": {
+        "precision": 0.8640344779646879,
+        "recall": 0.6373705260998872,
+        "f1-score": 0.7335930122757318,
+        "support": 9751.0
+      },
+      "CLASS 1": {
+        "precision": 0.395038494439692,
+        "recall": 0.702464253118345,
+        "f1-score": 0.505694261936049,
+        "support": 3287.0
+      },
+      "accuracy": 0.65378125479368,
+      "macro avg": {
+        "precision": 0.6295364862021899,
+        "recall": 0.6699173896091162,
+        "f1-score": 0.6196436371058904,
+        "support": 13038.0
+      },
+      "weighted avg": {
+        "precision": 0.7457962667477327,
+        "recall": 0.65378125479368,
+        "f1-score": 0.6761376362697081,
+        "support": 13038.0
+      }
+    },
+    "metric_sources": {
+      "average_precision": "probability_class_1",
+      "roc_auc": "probability_class_1",
+      "precision_recall_f1_accuracy_confusion_matrix_classification_report": "predicted labels at fixed threshold"
+    }
+  }
+}
