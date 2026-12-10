@@ -1,0 +1,2 @@
+model,config_id,params,threshold,n_test,accuracy,precision,recall,f1,ap,roc_auc,log_loss,tn,fp,fn,tp,git_commit,seed
+RandomForest,"n_estimators=100,max_depth=24,min_samples_leaf=5,max_features=""sqrt"" [max_depth]","{""max_depth"": 24, ""max_features"": ""sqrt"", ""min_samples_leaf"": 5, ""n_estimators"": 100}",0.4563374121014616,13038,0.705169504525234,0.4474429137573127,0.7213264374809857,0.5522944327975775,0.4986962101854716,0.7770844655593271,0.5251249658165331,6823,2928,916,2371,9ffc150,42

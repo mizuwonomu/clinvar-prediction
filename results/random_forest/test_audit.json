@@ -1,0 +1,43 @@
+{
+  "test": {
+    "rows": 13038,
+    "negative": 9751,
+    "positive": 3287
+  },
+  "shared_source_rows": 0,
+  "shared_variants": 0,
+  "shared_known_genes": 1581,
+  "missing_test": {
+    "AF_ESP": 0,
+    "AF_EXAC": 0,
+    "AF_TGP": 0,
+    "CADD_RAW": 235,
+    "LoFtool": 821,
+    "EXON_index": 1762,
+    "EXON_total": 1762,
+    "EXON_fraction": 1762,
+    "INTRON_index": 11301,
+    "INTRON_total": 11301,
+    "INTRON_fraction": 11301,
+    "CDS_position_start": 1984,
+    "CDS_position_span": 1984,
+    "Protein_position_start": 1984,
+    "Protein_position_span": 1984,
+    "CLNVC": 0,
+    "IMPACT": 0,
+    "BIOTYPE": 8,
+    "transcript_region": 0,
+    "has_LoFtool": 0,
+    "has_SIFT": 0,
+    "has_PolyPhen": 0,
+    "has_BLOSUM62": 0,
+    "Consequence": 0
+  },
+  "encoded_width": 53,
+  "classes": [
+    0,
+    1
+  ],
+  "reload_checked_train_rows": 32,
+  "freeze_sha256": "172d7a8d6282c29982576cf15506646e00dd9f1a80191fd6846ee0de065c8715"
+}

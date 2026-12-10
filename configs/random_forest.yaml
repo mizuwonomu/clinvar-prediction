@@ -1,0 +1,129 @@
+model: RandomForest
+input_set: selected
+fixed:
+  random_state: 42
+  n_jobs: -1
+  criterion: gini
+  class_weight: balanced
+  bootstrap: true
+  oob_score: true
+baseline:
+  n_estimators: 80
+  max_depth: 16
+  min_samples_leaf: 5
+  max_features: 6
+rounds:
+- name: n_estimators
+  reason: Start on the contract's 50 to 1000 tree curve. Expand down if its best point
+    is at 50.
+  param: n_estimators
+  values:
+  - 50
+  - 100
+  - 200
+  - 400
+  - 600
+  - 800
+  - 1000
+  edge_values:
+    lower:
+    - 25
+    - 10
+    upper: []
+- name: min_samples_leaf
+  reason: Start on the contract grid. A leaf must contain at least one training sample.
+  param: min_samples_leaf
+  values:
+  - 1
+  - 2
+  - 5
+  - 10
+  - 20
+  - 50
+  edge_values:
+    lower: []
+    upper:
+    - 75
+    - 100
+- name: max_features
+  reason: Start on the contract grid. Lower extensions give 5 and 4 candidates at
+    width 53.
+  param: max_features
+  values:
+  - sqrt
+  - 0.2
+  - 0.3
+  - 0.5
+  edge_values:
+    lower:
+    - 0.1
+    - 0.08
+    upper:
+    - 0.75
+    - 1.0
+- name: max_depth
+  reason: Start on the contract grid. An unlimited tree is the upper endpoint.
+  param: max_depth
+  values:
+  - 8
+  - 12
+  - 16
+  - 24
+  - null
+  edge_values:
+    lower:
+    - 6
+    - 4
+    upper: []
+simplicity_order:
+  n_estimators:
+  - 10
+  - 25
+  - 50
+  - 100
+  - 200
+  - 400
+  - 600
+  - 800
+  - 1000
+  min_samples_leaf:
+  - 100
+  - 75
+  - 50
+  - 20
+  - 10
+  - 5
+  - 2
+  - 1
+  max_features:
+  - 0.08
+  - 0.1
+  - sqrt
+  - 0.2
+  - 0.3
+  - 0.5
+  - 0.75
+  - 1.0
+  max_depth:
+  - 4
+  - 6
+  - 8
+  - 12
+  - 16
+  - 24
+  - null
+selection:
+  tolerance_floor: 0.002
+  min_gain_over_baseline: 0.002
+  min_folds_up_vs_baseline: 4
+final:
+  params:
+    max_depth: 24
+    max_features: sqrt
+    min_samples_leaf: 5
+    n_estimators: 100
+  threshold: 0.4563374121014616
+  selection_config_id: n_estimators=100,max_depth=24,min_samples_leaf=5,max_features="sqrt"
+    [max_depth]
+  cv_ap: 0.5013800978966606
+  cv_ap_se: 0.003039514352022481
