@@ -1,6 +1,6 @@
 # Gradient Boosting
 
-Owner: Sơn. Third classifier family next to Logistic Regression and Random Forest (see `decisions.md`, 2026-11-23). Design settled on 2026-12-02; the full design for the builder is `docs/specs/gradient_boosting_spec.md` (awaiting Sơn's approval). This note records the outcomes and why.
+Owner: Sơn. Third classifier family next to Logistic Regression and Random Forest (see `decisions.md`, 2026-11-23). Design settled on 2026-12-02. This note records the outcomes and why.
 
 ## Design
 
@@ -126,5 +126,4 @@ Decided by Sơn after the first three CV rounds. In the complexity round AP move
 
 | Question | Who decides |
 |---|---|
-| Approval of `docs/specs/gradient_boosting_spec.md`, including the calls listed at its end | Sơn |
 | The 60-configuration cap in `docs/specs/model_selection_contract.md` §4.3 is team-wide; this module no longer applies it (2026-12-05). Does the team accept the exception, or should the contract change for every model? | Team (Sơn to raise) |

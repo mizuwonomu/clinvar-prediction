@@ -6,7 +6,7 @@ Team-wide decisions only. Each entry records the date, the decision and the reas
 
 **Decision:** every classifier predicts `CLASS = 1`, meaning laboratories gave **conflicting** interpretations of the variant, as in the Kaggle dataset. `CLASS` does not mean "pathogenic".
 
-**Why:** this is how the dataset author defines the label (`CLASS = 1` when `CLNSIGCONF` is not null); it is the target used in Dương's feature study and report (`clinvar/feature_retained/BAO_CAO.md`).
+**Why:** this is how the dataset author defines the label (`CLASS = 1` when `CLNSIGCONF` is not null); it is the target used in Dương's feature study.
 
 ## 2026-11-23 — Model families: Logistic Regression, Random Forest, Gradient Boosting; K-means dropped
 
