@@ -55,16 +55,19 @@ def fit_fold(cfg: dict, params: dict, X_tr, y_tr, X_va, y_va,
     too_big = [k for k in score_at if k > curve_max]
     if too_big:
         raise ValueError(f"score_at {too_big} exceeds curve_max={curve_max}")
+    # Fit một lần với số cây lớn nhất; số cây nhỏ hơn đọc lại bằng num_iteration, không fit lại
     pipe = gb.build_pipeline(cfg, params, curve_max)
     start = time.perf_counter()
     pipe.fit(X_tr, y_tr)
     fit_seconds = time.perf_counter() - start
+    # Biến đổi sẵn một lần để mỗi lần predict_proba không phải chạy lại preprocessor
     Xt_tr = pipe["preprocess"].transform(X_tr)
     Xt_va = pipe["preprocess"].transform(X_va)
     model = pipe["model"]
     y_tr, y_va = np.asarray(y_tr), np.asarray(y_va)
 
     points = curve_points(curve_max, step)
+    # Điểm trên đường cong chỉ cần AP; số cây có trong score_at thì tính đủ metric và giữ xác suất valid
     curve_by_k, scores = {}, {}
     for k in sorted(set(points) | set(score_at)):
         p_tr = model.predict_proba(Xt_tr, num_iteration=k)[:, 1]
@@ -107,6 +110,7 @@ def projected_total(cfg: dict, used_ids: set[str], from_index: int, current: dic
 
 
 def _new_config_ids(rnd: dict, current: dict, used_ids: set[str]) -> set[str]:
+    """Mã các ứng viên thật sự mới của `rnd`: bỏ mã đã dùng và mã của cấu hình đang giữ."""
     return {gb.config_id(c) for c in gb.round_candidates(rnd, current)} - set(used_ids) - {gb.config_id(current)}
 
 
@@ -119,6 +123,7 @@ def propose_expansions(cfg: dict, group: str, pool: pd.DataFrame, current: dict,
     root = next(r for r in cfg["rounds"] if r["name"] == group)
     members = group_rounds(cfg, group)
     params = [json.loads(p) for p in pool["params"]]
+    # Cấu hình có AP trung bình cao nhất trong nhóm quyết định có mở rộng hay không
     best = params[int(np.argmax(pool["valid_ap_mean"].to_numpy()))]
     budget = cfg["selection"]["budget"]
     base_total = projected_total(cfg, used_ids, next_index, current)
@@ -126,16 +131,20 @@ def propose_expansions(cfg: dict, group: str, pool: pd.DataFrame, current: dict,
     new_rounds, skipped = [], []
 
     for p, sides in root.get("expand", {}).items():
+        # Chỉ mở rộng khi p đã thử ít nhất 2 giá trị và cấu hình tốt nhất nằm ở mép đó
         tried = {row[p] for row in params}
         if len(tried) < 2:
             continue
         for side, edge in (("low", min(tried)), ("high", max(tried))):
             if best[p] != edge or side not in sides:
                 continue
+            # k = số lần đã mở rộng phía này; hết bước khai báo trong `expand` thì dừng
             k = sum(1 for r in members
                     if r.get("expansion", {}).get("param") == p and r["expansion"]["side"] == side)
             if k >= len(sides[side]):
                 continue
+            # Round tương đối: bước mới tính quanh giá trị hiện tại.
+            # Round lưới: thay lưới của p, giữ nguyên lưới của các tham số khác.
             if "relative" in root:
                 spec = root["relative"][p]
                 values = gb.relative_values(spec, current[p], sides[side][k])
@@ -150,6 +159,7 @@ def propose_expansions(cfg: dict, group: str, pool: pd.DataFrame, current: dict,
                    "rule": root["rule"],
                    "expansion": {"param": p, "side": side, "step": k + 1},
                    "params": new_params}
+            # Cộng dồn ứng viên đã nhận để nhiều hướng mở rộng cùng lúc không vượt budget
             fresh = _new_config_ids(rnd, current, used_ids) - accepted
             total = base_total + len(accepted) + len(fresh)
             if budget is not None and total > budget:
@@ -163,6 +173,11 @@ def propose_expansions(cfg: dict, group: str, pool: pd.DataFrame, current: dict,
 
 @dataclass
 class CvOutcome:
+    """Kết quả của `run_cv`.
+
+    `status` là `"done"` khi mọi round đã chạy xong (có `selected_id`, `selected_params`), hoặc
+    `"needs_commit"` khi quy tắc mép vừa thêm round vào config: phải commit config rồi chạy lại.
+    `new_rounds` là tên các round vừa thêm; `skipped` là các hướng mở rộng bị bỏ vì vượt budget."""
     status: str  # "done" | "needs_commit"
     selected_id: str | None
     selected_params: dict | None
@@ -172,6 +187,7 @@ class CvOutcome:
 
 
 def git_commit() -> str:
+    """Mã commit ngắn của HEAD để ghi vào log; trả `"unknown"` nếu không gọi được git."""
     try:
         done = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
                               text=True, check=True)
@@ -228,12 +244,16 @@ def _read_log(path: Path, columns: list[str]) -> pd.DataFrame:
 
 
 def _append(frame: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
+    """Nối dòng mới vào log; tránh `pd.concat` với frame rỗng (pandas cảnh báo và có thể đổi dtype)."""
     if new.empty:
         return frame
     return new.reset_index(drop=True) if frame.empty else pd.concat([frame, new], ignore_index=True)
 
 
 def _write_skipped(path: Path, notes: list[dict]) -> None:
+    """Ghi các hướng mở rộng bị bỏ vì budget vào `skipped_expansions.csv`.
+
+    Mỗi (round, param, side) chỉ một dòng; khi chạy lại, ghi chú đã có được giữ nguyên."""
     if not notes:
         return
     new = pd.DataFrame(notes, columns=SKIPPED_COLUMNS)
@@ -247,6 +267,9 @@ def _write_skipped(path: Path, notes: list[dict]) -> None:
 
 
 def _next_root_index(cfg: dict, group: str) -> int:
+    """Vị trí round gốc kế tiếp sau nhóm `group` (round gốc và các round mở rộng của nó).
+
+    Trả `len(cfg["rounds"])` nếu đây là nhóm cuối. Là điểm bắt đầu đếm của `projected_total`."""
     last = max(i for i, r in enumerate(cfg["rounds"]) if r["name"] == group or r.get("extends") == group)
     for i in range(last + 1, len(cfg["rounds"])):
         if "extends" not in cfg["rounds"][i]:
@@ -260,6 +283,7 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     folds_path, curves_path = output_dir / "cv_folds.csv", output_dir / "tree_curves.csv"
+    # Log có sẵn: các config_id đã ghi sẽ không chạy lại (resume)
     log = _read_log(folds_path, FOLD_COLUMNS)
     curves = _read_log(curves_path, CURVE_COLUMNS)
     commit = git_commit()
@@ -267,12 +291,15 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
     baseline_id = gb.config_id(cfg["baseline"])
 
     def flush():
+        """Ghi log ra đĩa sau mỗi round, để dừng giữa chừng vẫn resume được."""
         log[FOLD_COLUMNS].to_csv(folds_path, index=False)
         curves[CURVE_COLUMNS].to_csv(curves_path, index=False)
 
     def logged_ids(scheme: str) -> set[str]:
+        """Các config_id đã có trong log theo scheme (`variant` hoặc `gene`)."""
         return set(log.loc[log["scheme"] == scheme, "config_id"])
 
+    # Chạy từng nhóm round theo thứ tự trong config; mỗi nhóm xuất phát từ cấu hình chọn ở nhóm trước
     current = cfg["baseline"]
     for root in [r for r in cfg["rounds"] if "extends" not in r]:
         entering = current
@@ -284,6 +311,7 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
             for params in candidates:
                 known[gb.config_id(params)] = params
                 group_ids.append(gb.config_id(params))
+            # Bỏ ứng viên đã có trong log hoặc trùng nhau trong cùng round
             done = logged_ids("variant")
             todo, queued = [], set()
             for params in candidates:
@@ -291,6 +319,7 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
                 if cid not in done and cid not in queued:
                     queued.add(cid)
                     todo.append((cid, params, rnd["name"]))
+            # Chặn trước khi fit nếu round này làm tổng số cấu hình vượt budget
             if todo:
                 n_after = len(logged_ids("variant") | {cid for cid, _, _ in todo})
                 budget = cfg["selection"]["budget"]
@@ -301,6 +330,9 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
                 log, curves = _append(log, new_folds), _append(curves, new_curves)
             flush()
 
+        # Chọn trong nhóm: chỉ xét cấu hình đủ số fold, gồm cả cấu hình đang giữ khi vào nhóm.
+        # tolerance: cấu hình đơn giản nhất trong khoảng dung sai của cấu hình tốt nhất;
+        # must_beat_current: đối thủ duy nhất phải thắng cấu hình đang giữ theo `metrics.beats`.
         summary = metrics.summarize(log, baseline_id)
         wanted = set(group_ids) | {entering_id}
         pool = summary[(summary["scheme"] == "variant") & summary["config_id"].isin(wanted)
@@ -314,6 +346,7 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
                 raise ValueError(f"round {root['name']}: must_beat_current needs exactly one challenger")
             chosen_id = others[0] if metrics.beats(log, others[0], entering_id, cfg) else entering_id
 
+        # Quy tắc mép: có round mới thì chèn ngay sau nhóm, lưu config và dừng để commit
         new_rounds, skipped = propose_expansions(cfg, root["name"], pool, entering, logged_ids("variant"),
                                                  _next_root_index(cfg, root["name"]))
         _write_skipped(output_dir / "skipped_expansions.csv", skipped)
@@ -327,10 +360,12 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
                              [r["name"] for r in new_rounds], skipped)
         current = known[chosen_id]
 
+    # Cấu hình cuối chỉ thay baseline khi thắng baseline theo `metrics.beats`
     current_id = gb.config_id(current)
     selected = baseline_id if current_id == baseline_id else (
         current_id if metrics.beats(log, current_id, baseline_id, cfg) else baseline_id)
     selected_params = current if selected == current_id else cfg["baseline"]
+    # Chấm baseline và cấu hình được chọn trên gene_fold để chẩn đoán, không dùng để chọn
     done = logged_ids("gene")
     scored = {baseline_id: cfg["baseline"], selected: selected_params}
     gene = [(cid, params, GENE_ROUND) for cid, params in scored.items() if cid not in done]
@@ -343,6 +378,7 @@ def run_cv(cfg: dict, config_path: Path, X, y, folds: pd.DataFrame, output_dir: 
 
 
 def config_is_uncommitted(path: Path) -> bool:
+    """True nếu `git status` báo file có thay đổi chưa commit."""
     done = subprocess.run(["git", "status", "--porcelain", "--", str(path)], cwd=ROOT,
                           capture_output=True, text=True)
     return bool(done.stdout.strip())
@@ -380,6 +416,9 @@ def freeze(cfg: dict, config_path: Path, selected_id: str, params: dict, cv_ap: 
 
 
 def require_final_committed(cfg: dict, config_path: Path) -> None:
+    """Chỉ cho chạy bước sau freeze khi đã có `final` và config đã commit.
+
+    Nhờ vậy kết quả report và test luôn truy được về đúng một cấu hình đã commit."""
     if cfg["final"] is None:
         raise ValueError("final is not frozen yet: run freeze first")
     path = Path(config_path).resolve()
