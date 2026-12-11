@@ -20,6 +20,21 @@ Owner: Sơn. Third classifier family next to Logistic Regression and Random Fore
 - **Budget:** about 49 new configurations before the edge rule (configurations equal to the current choice are not re-run). The 60-configuration cap was dropped on 2026-12-05 (see Decisions); the count is bounded only by the declared grid and the pre-declared expansion steps, at most two per side.
 - **Diagnostics, not used for selection:** every fit grows to 1,000 trees, is scored at the chosen count for selection, and its validation and train AP at every 50-tree count go to a separate tree-curve file (so the 200-tree choice can be checked for each configuration); `gene_fold` is scored for the baseline and the selected configuration only. The notebook plots the tree curves (train and validation AP with fold error bars, the chosen count and the tolerance band) and saves figures to `figures/gradient_boosting/`, which is git-ignored; final figures are copied into `docs/` by hand after the test set is scored.
 
+### Module links and tests
+
+- **Dependency direction:** `model` ← `metrics` ← `evaluate` ← `visualization`; `metrics` imports `model` but never fits or writes files. Outside the package, `model` depends on `src/paths.py` (shared) and on Dương's `study_retained.read_model_inputs` and fitted `preprocessor.joblib` (also needed to unpickle `RareConsequence`), so a change to the RF input set or its preprocessor changes this module's inputs.
+- **Hand-offs through files, not calls:** `evaluate` writes the logs in `results/gradient_boosting/` (`cv_folds`, `tree_curves`, `cv_summary`, `skipped_expansions`, `oof_predictions`, `report_only*`, `test_metrics`, `test_predictions`) and the `final` block of the config; `visualization` and `notebooks/gradient_boosting.ipynb` only read them. `notebooks/gradient_boosting_run.ipynb` is the only caller of the stages (`model` + `evaluate`).
+- **What each test file guards** (one file per module):
+
+| Test file | Behaviour it pins down |
+|---|---|
+| `test_model.py` | Config validation (types, `subsample_freq`, one class-weighting switch, data sizes, round rules), stable `config_id`, YAML save/load round-trip, train files aligned on `source_row`, preprocessor A's median equals the fold-train median and B keeps NaN, 53 columns only on full train, candidate generation for `params` and `relative` rounds |
+| `test_metrics.py` | Classification and fold metrics against hand values, the summary's SE and folds-up counts, the simplicity key, the tolerance rule (SE vs floor, incomplete configs ineligible), `beats` (+gain and folds-won), F1-max threshold |
+| `test_evaluate.py` | `num_iteration` scoring equals a short fit; the edge rule and budget projection; final-stage guards (freeze once, test stage refuses without `final` or on a second run, report-only needs `final`); smoke CV on a sample: outputs, resume, identical rerun, `needs_commit`, budget guard; refusal to run an uncommitted config |
+| `test_visualization.py` | Figure tables against hand values and every plot function writes its PNG |
+
+- **Test inputs:** tests read either the real `configs/gradient_boosting.yaml` (never written to) or `fixtures/gradient_boosting_test.yaml` (a small grid for smoke runs, copied into a temporary folder when a test writes to it), plus train rows and synthetic data. No test reads test-set labels: final-stage tests stop at the guards before `load_test`.
+
 ## Decisions
 
 ### LightGBM first; CatBoost not used (2026-11-23)
