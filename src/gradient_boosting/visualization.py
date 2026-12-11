@@ -71,6 +71,8 @@ def round_group(cfg: dict, variant_rows: pd.DataFrame, root_name: str) -> tuple[
     own = variant_rows[variant_rows["round"].isin(names)]
 
     def context(text):
+        """Các tham số không được tune trong nhóm, dùng để lấy thêm những dòng cùng bối cảnh
+        (vd cấu hình vào nhóm, đã chấm ở round trước)."""
         return json.dumps({k: v for k, v in tuned_params(text).items() if k not in varied}, sort_keys=True)
 
     contexts = {context(text) for text in own["params"]}
@@ -99,6 +101,7 @@ def selected_settings(cfg: dict, folds: pd.DataFrame | None, selected_id: str) -
 
 
 def _save(fig, figures_dir: Path, name: str):
+    """Lưu hình thành PNG 150 dpi trong `figures_dir` (tạo thư mục nếu chưa có) và trả lại hình."""
     figures_dir = Path(figures_dir)
     figures_dir.mkdir(parents=True, exist_ok=True)
     fig.tight_layout()
@@ -245,6 +248,9 @@ def plot_complexity_tree_curves(cfg: dict, folds: pd.DataFrame, curves: pd.DataF
 
 
 def _paired_by_fold(frame: pd.DataFrame, label_a: str, label_b: str, title: str, name: str, figures_dir: Path):
+    """Vẽ valid AP của hai biến thể nối theo từng fold (mỗi fold một đường xám) và in bảng số.
+
+    `frame` cần các cột `fold`, `label` (`label_a` hoặc `label_b`) và `valid_ap`."""
     wide = frame.pivot(index="fold", columns="label", values="valid_ap")
     print(title)
     print(wide.to_string())

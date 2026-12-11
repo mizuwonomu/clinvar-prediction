@@ -35,6 +35,7 @@ FINAL_KEYS = ("config_id", "params", "threshold", "cv_ap", "cv_ap_se")
 
 
 def load_config(path: Path | None = None) -> dict:
+    """Đọc config YAML (mặc định `configs/gradient_boosting.yaml`) và kiểm tra bằng `validate_config`."""
     path = Path(path) if path else CONFIGS / "gradient_boosting.yaml"
     with path.open(encoding="utf-8") as stream:
         cfg = yaml.safe_load(stream)
@@ -43,12 +44,20 @@ def load_config(path: Path | None = None) -> dict:
 
 
 def save_config(cfg: dict, path: Path) -> None:
+    """Ghi config ra YAML, giữ thứ tự khóa, ký tự tiếng Việt và không ngắt dòng.
+
+    Nhờ vậy đọc rồi ghi lại không làm đổi file (xem `test_config_file_is_save_config_fixed_point`),
+    nên diff của các round do quy tắc mép thêm vào chỉ gồm phần mới."""
     with Path(path).open("w", encoding="utf-8") as stream:
         yaml.safe_dump(cfg, stream, sort_keys=False, allow_unicode=True,
                        default_flow_style=None, width=1000)
 
 
 def config_id(params: dict) -> str:
+    """Mã định danh ổn định của một cấu hình: `khóa=giá_trị` cho mọi khóa trong `TUNED_KEYS`.
+
+    Thứ tự khóa cố định, bool viết `true`/`false`, float viết bằng `repr` (vd `1.0`), nên cùng
+    một cấu hình luôn cho cùng một mã. Mã này là khóa nối giữa config, các file log và hình."""
     def render(value):
         if isinstance(value, bool):
             return "true" if value else "false"
@@ -60,6 +69,10 @@ def config_id(params: dict) -> str:
 
 
 def validate_params(fixed: dict, params: dict) -> None:
+    """Chặn các tổ hợp mà LightGBM sẽ lặng lẽ bỏ qua hoặc không cho phép.
+
+    `subsample < 1` không có tác dụng khi `subsample_freq == 0`; `is_unbalance` và
+    `scale_pos_weight` chỉ được đặt một trong hai."""
     if params.get("subsample", 1.0) < 1 and fixed.get("subsample_freq", 0) == 0:
         raise ValueError("subsample < 1 has no effect while subsample_freq == 0")
     if params.get("is_unbalance") is True and "scale_pos_weight" in fixed:
@@ -67,12 +80,23 @@ def validate_params(fixed: dict, params: dict) -> None:
 
 
 def _check_type(key: str, value, where: str) -> None:
+    """Báo lỗi nếu `value` không đúng kiểu ghi trong `PARAM_TYPES`.
+
+    So kiểu chính xác (`type(...) is`), nên `1` không được dùng thay `1.0` và `True` không được
+    dùng thay `1`: hai cách viết đó sẽ cho `config_id` khác nhau."""
     expected = PARAM_TYPES[key]
     if type(value) is not expected:
         raise ValueError(f"{where}: {key}={value!r} must be {expected.__name__}")
 
 
 def validate_config(cfg: dict) -> None:
+    """Kiểm tra toàn bộ config khi đọc, để lỗi trong YAML lộ ra ngay chứ không phải giữa lượt CV.
+
+    Báo `ValueError` ở luật đầu tiên bị vi phạm. Các nhóm luật: khóa cấp trên cùng, model, bộ
+    input và cỡ dữ liệu theo data contract; `random_state` = 42; baseline đủ khóa và đúng kiểu;
+    mỗi round có luật chọn hợp lệ, tham số (kể cả giá trị mở rộng) đúng kiểu và mọi ứng viên qua
+    `validate_params`; baseline là một ứng viên của round đầu; khối `final` (nếu đã freeze) đủ khóa."""
+    # Khóa cấp trên cùng, model, bộ input và cỡ dữ liệu theo data contract
     keys = set(cfg)
     if keys != TOP_LEVEL_KEYS:
         raise ValueError(f"config keys mismatch: missing {sorted(TOP_LEVEL_KEYS - keys)}, "
@@ -92,6 +116,7 @@ def validate_config(cfg: dict) -> None:
     if cfg["fixed"].get("random_state") != 42:
         raise ValueError("fixed.random_state must be 42")
 
+    # Baseline: đủ các khóa được tune, đúng kiểu, tổ hợp hợp lệ
     baseline = cfg["baseline"]
     if set(baseline) != set(TUNED_KEYS):
         raise ValueError(f"baseline must define exactly {list(TUNED_KEYS)}")
@@ -99,6 +124,7 @@ def validate_config(cfg: dict) -> None:
         _check_type(key, value, "baseline")
     validate_params(cfg["fixed"], baseline)
 
+    # Từng round: luật chọn, kiểu của tham số và giá trị mở rộng, tính hợp lệ của mọi ứng viên
     for rnd in cfg["rounds"]:
         where = f"round {rnd['name']}"
         if rnd.get("rule") not in ("tolerance", "must_beat_current"):
@@ -116,10 +142,12 @@ def validate_config(cfg: dict) -> None:
             for candidate in round_candidates(rnd, baseline):
                 validate_params(cfg["fixed"], candidate)
 
+    # Baseline phải được chấm ngay ở round đầu để làm mốc so sánh cho `summarize` và `beats`
     first_ids = {config_id(c) for c in round_candidates(cfg["rounds"][0], baseline)}
     if config_id(baseline) not in first_ids:
         raise ValueError("baseline config_id is not among the first round's candidates")
 
+    # Khối final chỉ có sau bước freeze
     final = cfg["final"]
     if final is not None:
         missing = [key for key in FINAL_KEYS if key not in final]
@@ -181,6 +209,10 @@ def build_preprocessor(kind: str, input_set: str) -> Pipeline:
 
 
 def build_pipeline(cfg: dict, params: dict, n_trees: int) -> Pipeline:
+    """Pipeline chưa fit: preprocessor A hoặc B theo `params`, rồi `LGBMClassifier` với `n_trees` cây.
+
+    `n_trees` truyền riêng thay vì lấy `params["n_estimators"]` vì khi chấm đường cong số cây,
+    `fit_fold` fit một lần với số cây lớn nhất. Tham số cố định lấy từ `cfg["fixed"]`."""
     validate_params(cfg["fixed"], params)
     tuned = {k: params[k] for k in TUNED_KEYS if k not in ("preprocessing", "n_estimators")}
     model = LGBMClassifier(**cfg["fixed"], **tuned, n_estimators=n_trees)

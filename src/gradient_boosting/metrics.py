@@ -18,6 +18,7 @@ SUMMARY_METRICS = ["train_ap", "valid_ap", "gap", "valid_logloss", "valid_roc_au
 
 
 def average_precision(y, proba) -> float:
+    """AP cho lớp `CLASS = 1`, metric dùng để chọn cấu hình theo contract."""
     return average_precision_score(y, proba)
 
 
