@@ -6,6 +6,12 @@ __pycache__/
 /data_multihot/excluded_rows.csv
 /data_multihot/raw_column_profile.csv
 /feature_study/pipeline/model_*.joblib
+/feature_study/pipeline/X_train.csv
+/feature_study/pipeline/X_test.csv
+/feature_study/pipeline/y_train.csv
+/feature_study/pipeline/y_test.csv
+/feature_study/pipeline/source_rows_train.npy
+/feature_study/pipeline/source_rows_test.npy
 /feature_retained/BAO_CAO.md
 /feature_retained/hinh_*.png
 /feature_retained/endpoint_review/
